@@ -147,6 +147,60 @@ Scale: Add Rust microservice for PDF processing if needed
 
 ### AI/LLM Integration Options
 
+#### Provider-Agnostic Requirement (OpenAI-Compatible APIs)
+
+This project must be **provider agnostic** and work with **any OpenAI-compatible API** (not just OpenAI). Treat “OpenAI-compatible” as the primary transport contract: a base URL, an API key, optional custom headers, and a model name.
+
+For the initial release, the intended model set is:
+- **Chat / reasoning / summarization / Q&A**: `Kimi K2.5` (OpenAI-compatible endpoint)
+- **Embeddings**: `Qwen3-Embedding-8B` (OpenAI-compatible endpoint)
+- **Reranking** (for RAG quality): `Qwen3-Reranker-8B` (OpenAI-compatible endpoint)
+
+Even if chat and extraction share the same model initially, keep them **separately configurable** so you can swap one without touching the other.
+
+##### Minimal model configuration contract
+
+Use **three independent model endpoints** (they may share `baseURL`, but don’t assume they will):
+
+```env
+# Chat / Q&A
+CHAT_BASE_URL=
+CHAT_API_KEY=
+CHAT_MODEL=
+CHAT_HEADERS_JSON={}
+
+# Structured extraction (invoice → schema)
+EXTRACTION_BASE_URL=
+EXTRACTION_API_KEY=
+EXTRACTION_MODEL=
+EXTRACTION_HEADERS_JSON={}
+
+# Embeddings
+EMBEDDING_BASE_URL=
+EMBEDDING_API_KEY=
+EMBEDDING_MODEL=
+EMBEDDING_DIMS=
+EMBEDDING_HEADERS_JSON={}
+
+# Reranking
+RERANK_BASE_URL=
+RERANK_API_KEY=
+RERANK_MODEL=
+RERANK_HEADERS_JSON={}
+```
+
+Implementation note: you can still use a unifying SDK (e.g., `Vercel AI SDK`), but keep a **domain-level abstraction** so you’re not locked into a specific SDK’s object model or provider quirks.
+
+##### Internal interfaces (recommended)
+
+Define three internal clients and one common transport:
+- `LLMClient` (chat + JSON/schema extraction)
+- `EmbeddingClient`
+- `RerankerClient`
+- `OpenAICompatibleTransport` (handles `baseURL`, `apiKey`, headers, retries, timeouts, rate limits)
+
+This enables Kimi/Qwen today and any future OpenAI-compatible provider tomorrow.
+
 #### PDF Parsing & Data Extraction
 
 | Solution | Approach | Pros | Cons |
@@ -159,22 +213,34 @@ Scale: Add Rust microservice for PDF processing if needed
 
 #### Recommended AI Strategy
 
-**Primary: OpenAI GPT-4o-mini for extraction**
-- Cost-effective for structured data extraction
-- Excellent at following JSON schemas
-- Fast response times
+**Primary (initial release): Kimi + Qwen (OpenAI-compatible)**
+- **Extraction + summarization + Q&A**: `Kimi K2.5`
+- **Embeddings**: `Qwen3-Embedding-8B`
+- **Reranking**: `Qwen3-Reranker-8B`
 
-**Secondary: GPT-4o for complex invoices**
-- Fallback for low-confidence extractions
-- Better at handling unusual formats
+**Why this split matters**
+- Embeddings and rerankers are specialized; using purpose-built models materially improves invoice Q&A quality and reduces “wrong snippet” errors.
+- Keeping three endpoints makes the system resilient to model/provider changes.
 
-**Conversational: Claude 3.5 Sonnet or GPT-4o**
-- Superior reasoning for Q&A
-- Better at understanding context
+**Local-only mode (later, optional)**
+- Offer a local deployment option for privacy-sensitive customers (not required for MVP).
+- If/when implemented, keep the PDF pipeline and AI adapters behind service boundaries so you can swap cloud vs local without rewriting core logic.
 
-**Local Option: Ollama with Llama 3.2 Vision**
-- For privacy-conscious deployments
-- Requires decent GPU (RTX 3080+ recommended)
+#### PDF robustness strategy (must-have for real invoices)
+
+Invoices vary widely (text PDFs, scanned images, odd encodings). Use a two-path pipeline with fallback:
+
+1. **Path A (fast/cheap): text extraction**
+   - Extract selectable text from PDF.
+   - If extracted text is “good enough” (heuristics: length, character quality, presence of totals/dates), proceed.
+
+2. **Path B (robust): vision extraction**
+   - Render PDF pages to images.
+   - Run vision-capable extraction when Path A fails or confidence is low.
+
+3. **Heuristics & retry**
+   - Route to vision when text extraction is empty/garbled or validation fails.
+   - Support re-processing with a different model or prompt version.
 
 #### AI SDK Comparison
 
@@ -221,12 +287,37 @@ Scale: Add Rust microservice for PDF processing if needed
 
 ```sql
 -- Core tables needed
-- invoices (id, supplier_id, raw_data, extracted_data, status, created_at)
-- suppliers (id, name, normalized_name, metadata)
-- line_items (id, invoice_id, description, quantity, unit_price, total)
-- invoice_embeddings (id, invoice_id, embedding, chunk_text)
-- extraction_logs (id, invoice_id, confidence, model_used, raw_response)
+
+-- Multi-tenant-ready foundation (MVP can run single-tenant)
+- workspaces (id, name, created_at)
+- workspace_members (id, workspace_id, user_id, role)
+
+-- Document storage & provenance
+- documents (id, workspace_id, filename, sha256, mime, size_bytes, page_count, storage_path, created_at)
+
+-- Core accounting objects
+- suppliers (id, workspace_id, name, normalized_name, metadata)
+- invoices (id, workspace_id, supplier_id, document_id, status, created_at)
+- line_items (id, invoice_id, description, quantity, unit_price, total, category)
+
+-- Extraction / review / auditability
+- extraction_runs (id, invoice_id, provider, model, prompt_version, temperature, latency_ms, token_usage, cost_estimate, raw_response, created_at)
+- invoice_field_sources (id, invoice_id, field_path, document_page, chunk_id, snippet, bbox_json, created_at)
+- audit_log (id, workspace_id, actor_id, entity_type, entity_id, action, before_json, after_json, created_at)
+
+-- RAG: keep chunks separate from embeddings so you can re-embed
+- invoice_chunks (id, invoice_id, document_id, page, chunk_index, chunk_text, chunk_hash)
+- invoice_embeddings (id, chunk_id, embedding_model, embedding_dims, embedding_provider, embedding)
+
+-- Optional but extremely useful for debugging quality
+- retrieval_logs (id, conversation_id, query, filters_json, candidates_json, rerank_model, selected_chunks_json, created_at)
 ```
+
+##### Important: embedding dimensions must be treated as configurable
+
+`pgvector` requires a fixed dimension per vector column. To stay provider-agnostic:
+- **MVP recommendation**: enforce **one embedding model per workspace** (and therefore one dimension per workspace). Store `embedding_model` + `embedding_dims` in workspace config.
+- If you ever need multiple embedding dimensions simultaneously, you’ll need either separate embedding tables per dimension or a different storage strategy.
 
 ---
 
@@ -252,6 +343,17 @@ Scale: Add Rust microservice for PDF processing if needed
 - Confidence scoring per field
 - Manual correction interface
 
+##### Extraction quality: two-phase approach (recommended)
+
+1. **Model extraction into a strict schema**
+   - Use a strict schema (e.g., `Zod` / JSON Schema) aligned with your DB and CSV export.
+   - Require core fields: invoice number, supplier, invoice date, totals, currency, and line items.
+
+2. **Deterministic validation + reconciliation**
+   - Validate math: `sum(line_items) + tax + shipping - discount ≈ total` (tolerance for rounding).
+   - Validate dates, currency, and duplicates.
+   - If inconsistencies exist, mark `needs_review` and optionally run a targeted second pass that only re-extracts disputed fields.
+
 #### 3. CSV Export
 - Configurable field selection
 - Multiple export formats (detailed, summary)
@@ -273,12 +375,66 @@ Scale: Add Rust microservice for PDF processing if needed
   - "Which invoices are overdue?"
   - "Compare spending this quarter vs last"
 
+##### Chat modes (visible toggle)
+Provide a **visible mode toggle** in the chat UI:
+- `Invoice-grounded (High trust)`
+- `General help`
+
+**Mode behavior (policy):**
+- In both modes, **any invoice-specific numeric/date/ID/count claim requires citations** to invoice(s) and page/chunk.
+- `Invoice-grounded (High trust)`: answer using only retrieved invoice context + structured DB fields. If you can’t cite it, you must not claim it.
+- `General help`: may answer conceptual/how-to questions using general knowledge, but must not assert invoice facts without citations.
+
+**When citations are missing:**
+1. Ask **one clarification question** first (pick the most likely missing discriminator): supplier, date range, invoice number, or document name.
+2. Retry retrieval.
+3. If still no supported context, refuse the invoice-specific claim and explain what’s missing (and suggest next steps).
+
+##### Retrieval pipeline (RAG) with reranking (recommended)
+
+Reranking is critical for invoices because many chunks are semantically similar (addresses, totals blocks, footer text). Use:
+
+1. **Query understanding (lightweight)**
+   - Extract optional filters from the user query: supplier, date range, invoice number, currency, status.
+
+2. **Candidate retrieval**
+   - MVP: vector search top `N` (e.g., 50).
+   - Better: hybrid retrieval (Postgres FTS / BM25-like + vector) and union results.
+
+3. **Rerank**
+   - Rerank top `N` with `Qwen3-Reranker-8B` → keep top `K` (e.g., 8–12).
+
+4. **Answer with citations**
+   - Provide chunks + structured DB fields to the chat model.
+   - Enforce the citations policy for any invoice-specific numeric/date/ID/count claims.
+
 #### 6. Automated Issue/Trend Detection
 - Duplicate invoice detection
 - Price variance alerts
 - Missing information flags
 - Spending trend analysis
 - Unusual charge detection
+
+##### High-leverage detection features to prioritize
+
+1. **Vendor normalization + dedupe**
+   - Merge variants like “ACME Ltd.” vs “ACME Limited”.
+2. **Duplicate invoice detection**
+   - Use fuzzy keys: supplier + invoice number + date + total + file hash.
+3. **Price variance tracking per item**
+   - Detect drift in unit prices over time for frequently purchased items.
+4. **Recurring/subscription detection**
+   - Identify repeating invoices and expected totals.
+5. **Outlier detection**
+   - Flag invoices with totals unusually high/low vs supplier history.
+6. **Compliance/document completeness flags**
+   - Missing PO, missing VAT/tax ID, missing payment terms, missing supplier address.
+7. **Multi-currency handling**
+   - Store original currency; optionally support FX conversion at export/report time.
+8. **Rules engine (simple)**
+   - User-defined rules: “flag invoices over $X from supplier Y”, “flag bank detail changes”, etc.
+9. **Explainability UI**
+   - For key fields, show the source snippet (and page) that produced the value.
 
 ### MVP Architecture
 
@@ -671,6 +827,8 @@ export const paymentStatusEnum = pgEnum('payment_status', [
 
 export const suppliers = pgTable('suppliers', {
   id: uuid('id').primaryKey().defaultRandom(),
+  // Future: multi-tenant. For MVP single-tenant, this can be a constant.
+  workspaceId: uuid('workspace_id').notNull(),
   name: text('name').notNull(),
   normalizedName: text('normalized_name').notNull(),
   email: text('email'),
@@ -681,15 +839,26 @@ export const suppliers = pgTable('suppliers', {
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });
 
+export const documents = pgTable('documents', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull(),
+  filename: text('filename').notNull(),
+  sha256: text('sha256').notNull(),
+  mime: text('mime').notNull(),
+  sizeBytes: integer('size_bytes').notNull(),
+  pageCount: integer('page_count'),
+  storagePath: text('storage_path').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
 export const invoices = pgTable('invoices', {
   id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull(),
   supplierId: uuid('supplier_id').references(() => suppliers.id),
+  documentId: uuid('document_id').references(() => documents.id).notNull(),
   
   // File info
-  filename: text('filename').notNull(),
-  fileHash: text('file_hash').notNull(),
-  fileSize: integer('file_size').notNull(),
-  storagePath: text('storage_path').notNull(),
+  // Keep document metadata on `documents`; store only foreign key here.
   
   // Status
   status: invoiceStatusEnum('status').default('uploaded').notNull(),
@@ -725,12 +894,26 @@ export const lineItems = pgTable('line_items', {
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
-export const invoiceEmbeddings = pgTable('invoice_embeddings', {
+export const invoiceChunks = pgTable('invoice_chunks', {
   id: uuid('id').primaryKey().defaultRandom(),
   invoiceId: uuid('invoice_id').references(() => invoices.id).notNull(),
-  chunkText: text('chunk_text').notNull(),
+  documentId: uuid('document_id').references(() => documents.id).notNull(),
+  page: integer('page'),
   chunkIndex: integer('chunk_index').notNull(),
-  embedding: vector('embedding', { dimensions: 1536 }), // OpenAI ada-002
+  chunkText: text('chunk_text').notNull(),
+  chunkHash: text('chunk_hash').notNull(),
+  createdAt: timestamp('created_at').defaultNow().notNull(),
+});
+
+export const invoiceEmbeddings = pgTable('invoice_embeddings', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  chunkId: uuid('chunk_id').references(() => invoiceChunks.id).notNull(),
+  embeddingProvider: text('embedding_provider').notNull(),
+  embeddingModel: text('embedding_model').notNull(),
+  embeddingDims: integer('embedding_dims').notNull(),
+  // IMPORTANT: pgvector columns require a fixed dimension. For MVP, enforce one embedding model per workspace.
+  // Replace `EMBEDDING_DIMS` with your chosen workspace embedding dimension at build-time.
+  embedding: vector('embedding', { dimensions: EMBEDDING_DIMS }),
   createdAt: timestamp('created_at').defaultNow().notNull(),
 });
 
@@ -753,10 +936,14 @@ export const chatMessages = pgTable('chat_messages', {
 export const extractionLogs = pgTable('extraction_logs', {
   id: uuid('id').primaryKey().defaultRandom(),
   invoiceId: uuid('invoice_id').references(() => invoices.id).notNull(),
+  provider: text('provider').notNull(),
   model: text('model').notNull(),
+  promptVersion: text('prompt_version'),
+  temperature: real('temperature'),
   promptTokens: integer('prompt_tokens'),
   completionTokens: integer('completion_tokens'),
   latencyMs: integer('latency_ms'),
+  costEstimate: real('cost_estimate'),
   rawResponse: jsonb('raw_response'),
   error: text('error'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
