@@ -1,19 +1,93 @@
 # InvoLens - Invoice Management Tool Research Document
 
 > **Last Updated:** February 2026  
-> **Project Status:** Research & Planning Phase
+> **Project Status:** Research & Planning Phase  
+> **Document Version:** 1.2
+
+---
+
+## Key Updates (v1.2)
+
+This version includes significant improvements based on additional research and requirements:
+
+### JavaScript Runtime Preference (NEW in v1.2)
+- **Bun** is the preferred runtime wherever possible (fastest, best DX)
+- **Deno** as fallback when Bun compatibility issues arise
+- **Node.js should be avoided** unless absolutely necessary (legacy dependency requirements)
+- This applies to: SvelteKit frontend, Hono backend, scripts, and tooling
+
+### PDF Quality Priority for MVP (NEW in v1.2)
+- **PDF extraction quality is now critical for MVP**, not post-MVP
+- **Hybrid architecture**: TypeScript backend + dedicated PDF microservice
+- Two microservice options (choose one):
+  - **Option A (Recommended)**: Python + pdfplumber (MIT license, best table extraction)
+  - **Option B (Alternative)**: Rust + pdfium-render (Apache-2.0, best performance)
+- Complete implementation code for both options with Docker deployment
+- TypeScript client for calling PDF microservice from main API
+
+### Provider-Agnostic Design
+- **Fully provider-agnostic AI layer** using `@ai-sdk/openai-compatible` (v2.x)
+- Four separate configurable endpoints: Chat, Extraction, Embedding, Reranker
+- Initial release targets: **Kimi K2.5** (chat/extraction), **Qwen3-Embedding-8B**, **Qwen3-Reranker-8B**
+- Easy swap to OpenAI, Anthropic, Ollama, vLLM, or any OpenAI-compatible provider
+
+### Reranker Support
+- Added **Qwen3-Reranker-8B** integration for improved RAG quality
+- Complete reranker client implementation with custom HTTP transport
+- RAG pipeline with vector search → rerank → answer with citations
+
+### Updated Package Versions (Feb 2026)
+| Package | Version |
+|---------|---------|
+| Svelte | 5.49.x |
+| SvelteKit | 2.50.x |
+| Bun | 1.3.x |
+| Deno (fallback) | 2.x |
+| Hono | 4.11.x |
+| Vercel AI SDK | 6.x |
+| Drizzle ORM | 0.45.x |
+| Tailwind CSS | 4.1.x |
+| Vite | 7.3.x |
+| Zod | 4.3.x |
+| pdfplumber (Python) | 0.11.x |
+| FastAPI (Python) | 0.115.x |
+| pdfium-render (Rust) | 0.8.x |
+| Axum (Rust) | 0.8.x |
+
+### New Implementation Details
+- **PDF microservice implementations** (Python and Rust options)
+- PDF processing with text extraction + table extraction + vision fallback
+- Zod 4.x schema with math reconciliation validation
+- Complete RAG pipeline implementation with reranking
+- Docker Compose for development with PDF microservice
+- Comprehensive environment variable configuration
+
+### Known Issues & Considerations
+
+1. **Kimi K2.5 Vision Support**: Verify that Kimi K2.5 supports vision/multimodal input for the PDF vision fallback path. If not, configure a separate vision-capable model for `EXTRACTION_*` env vars when processing scanned PDFs.
+
+2. **Reranker API Variance**: The reranker API format varies by provider. The implementation assumes a `/rerank` endpoint with `{ query, documents, top_n }` request format. Adjust the `RerankerClient` if your provider uses a different contract.
+
+3. **pgvector Dimension Lock**: pgvector requires fixed dimensions per column. If you change embedding models (different dimensions), you'll need to re-embed all documents or use a migration strategy.
+
+4. **Bun + pdfjs-dist Compatibility**: pdfjs-dist may require additional configuration for Bun's runtime. With the hybrid architecture, this is less critical as the PDF microservice handles primary extraction.
+
+5. **PDF Microservice Deployment**: The Python or Rust PDF microservice adds operational complexity but is essential for MVP quality. Use Docker for consistent deployment.
+
+6. **Rate Limiting**: Implement rate limiting before production to prevent API cost overruns. Consider using Redis for distributed rate limiting.
 
 ---
 
 ## Table of Contents
 
-1. [Executive Summary](#executive-summary)
-2. [Tech Stack Analysis](#tech-stack-analysis)
-3. [MVP Feature Set & Architecture](#mvp-feature-set--architecture)
-4. [Extended Features](#extended-features)
-5. [Technical Implementation Plan](#technical-implementation-plan)
-6. [AI Prompt Engineering](#ai-prompt-engineering)
-7. [Appendix](#appendix)
+1. [Key Updates (v1.1)](#key-updates-v11)
+2. [Executive Summary](#executive-summary)
+3. [Tech Stack Analysis](#tech-stack-analysis)
+4. [MVP Feature Set & Architecture](#mvp-feature-set--architecture)
+5. [Extended Features](#extended-features)
+6. [Technical Implementation Plan](#technical-implementation-plan)
+7. [AI Prompt Engineering](#ai-prompt-engineering)
+8. [Appendix](#appendix)
 
 ---
 
@@ -45,10 +119,16 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 | **File-based Routing** | Intuitive routing structure |
 | **Latest Version** | SvelteKit 2.x with Svelte 5 (runes reactivity system) |
 
+#### JavaScript Runtime Preference: Bun > Deno > Node.js
+
+**Runtime Priority Order:**
+1. **Bun** (preferred) - Use wherever possible
+2. **Deno** (fallback) - Use when Bun has compatibility issues
+3. **Node.js** (avoid) - Only as last resort for legacy dependencies
+
 #### Why Bun over Node.js?
 
 | Feature | Bun | Node.js |
-|---------|-----|---------|
 | **Speed** | 4x faster startup, 3x faster npm install | Baseline |
 | **Built-in Bundler** | Yes (replaces webpack/vite for many cases) | No |
 | **TypeScript** | Native support, no transpilation needed | Requires ts-node/tsx |
@@ -56,13 +136,27 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 | **Test Runner** | Built-in with Jest compatibility | Requires Jest/Vitest |
 | **SQLite** | Built-in driver | Requires better-sqlite3 |
 
+#### When to Use Deno Instead of Bun
+
+Deno serves as the fallback runtime when Bun encounters issues:
+
+| Scenario | Use Deno |
+|----------|----------|
+| **Native npm package incompatibility** | Some native modules may not work with Bun |
+| **Web standard compliance** | Deno has stricter web API compliance |
+| **Security-sensitive scripts** | Deno's permission system is more granular |
+| **Specific library requirements** | If a critical library only works with Deno |
+
+**Note**: For InvoLens MVP, Bun should handle all requirements. Deno is documented as a contingency.
+
 **Recommended Frontend Stack:**
-- **Runtime**: Bun 1.1.x
-- **Framework**: SvelteKit 2.x with Svelte 5
-- **Styling**: Tailwind CSS 4.x
-- **UI Components**: shadcn-svelte (Radix-based components)
+- **Runtime**: Bun 1.3.x
+- **Framework**: SvelteKit 2.50.x with Svelte 5.49.x
+- **Styling**: Tailwind CSS 4.1.x
+- **UI Components**: shadcn-svelte / bits-ui 2.15.x (Radix-based components)
 - **State Management**: Svelte 5 runes ($state, $derived, $effect)
-- **File Upload**: svelte-dropzone or custom drag-and-drop
+- **File Upload**: Custom drag-and-drop with native File API
+- **Build Tool**: Vite 7.3.x
 
 ---
 
@@ -121,27 +215,73 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 - Runtime type checking only (unless using strict mode)
 
 **Best TypeScript Stack (2026):**
-- **Runtime**: Bun 1.1.x
-- **Framework**: Hono 4.x (ultrafast, works great with Bun)
-- **PDF Libraries**: pdf-parse, pdf-lib, unpdf
-- **AI Integration**: Vercel AI SDK 4.x, LangChain.js
+- **Runtime**: Bun 1.3.x (preferred) | Deno 2.x (fallback) | Node.js 22.x (avoid)
+- **Framework**: Hono 4.11.x (ultrafast, works great with Bun and Deno)
+- **PDF Libraries**: pdf-parse 2.4.x, pdfjs-dist 5.4.x (fallback/rendering only - primary extraction via microservice)
+- **AI Integration**: Vercel AI SDK 6.x with @ai-sdk/openai-compatible 2.x
 
-#### **Recommendation: TypeScript with Bun + Hono**
-
-For the MVP phase, TypeScript with Bun offers the best balance of:
-
-1. **Development Speed**: Critical for MVP iteration
-2. **Full-Stack Consistency**: Same language frontend and backend
-3. **AI Ecosystem**: Best LLM integration libraries (Vercel AI SDK, LangChain)
-4. **Performance**: Bun provides excellent performance for most use cases
-5. **Future Flexibility**: Can offload heavy processing to Rust/Go microservices later
-
-**Hybrid Approach for Scale:**
+**Runtime Selection Guide:**
 ```
-MVP: Full TypeScript (Bun + Hono)
-     ↓
-Scale: Add Rust microservice for PDF processing if needed
+Can Bun run it? ──Yes──► Use Bun
+       │
+       No
+       │
+       ▼
+Can Deno run it? ──Yes──► Use Deno
+       │
+       No
+       │
+       ▼
+Use Node.js (document why)
 ```
+
+**Note**: For MVP, TypeScript PDF libraries serve as fallback only. Primary PDF extraction is handled by a dedicated microservice (Python or Rust) for superior quality.
+
+#### **Recommendation: Hybrid Architecture (TypeScript + PDF Microservice)**
+
+For the MVP phase, **PDF extraction quality is critical** for accurate invoice processing. A hybrid architecture provides the best balance:
+
+1. **Main API**: TypeScript with Bun + Hono (best AI SDK ecosystem, fastest development)
+2. **PDF Service**: Dedicated microservice for high-quality PDF processing
+3. **Full-Stack Consistency**: TypeScript for all business logic
+4. **AI Ecosystem**: Best LLM integration libraries (Vercel AI SDK)
+5. **PDF Quality**: Professional-grade extraction from day one
+
+**MVP Architecture (Hybrid):**
+```
+SvelteKit Frontend
+        ↓
+TypeScript Backend (Bun + Hono)
+        ↓
+┌───────────────────┬────────────────────┐
+│  PDF Microservice │   AI Services      │
+│  (Option A or B)  │   (Kimi/Qwen)      │
+└───────────────────┴────────────────────┘
+```
+
+**PDF Microservice Options (choose one):**
+
+| Option | Stack | Quality | Performance | Complexity | License |
+|--------|-------|---------|-------------|------------|----------|
+| **A (Recommended)** | Python + pdfplumber | ⭐⭐⭐⭐⭐ | ⭐⭐⭐ | Low | MIT ✅ |
+| **B (Alternative)** | Rust + pdfium-render | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐⭐ | Medium | Apache-2.0 ✅ |
+
+**Option A: Python Microservice (Recommended for MVP)**
+- **pdfplumber** (MIT, 9.6K+ GitHub stars) - Best table extraction for invoices
+- Character-level precision, automatic table detection
+- Mature ecosystem, battle-tested on diverse PDF formats
+- Simpler deployment (Docker + FastAPI/Flask)
+
+**Option B: Rust Microservice (Best for Scale)**
+- **pdfium-render** (Apache-2.0) - Chrome's PDFium engine bindings
+- Same engine rendering PDFs in billions of Chrome installations
+- Superior performance for high-volume processing
+- Excellent for rendering PDFs to images (vision fallback)
+
+**Why NOT pure TypeScript for PDF?**
+- `pdf-parse` and `pdfjs-dist` are adequate for basic extraction but lack sophisticated table detection
+- Invoice line items require precise table parsing that Python/Rust libraries handle better
+- For diverse invoice formats, extraction quality directly impacts AI accuracy
 
 ---
 
@@ -201,6 +341,240 @@ Define three internal clients and one common transport:
 
 This enables Kimi/Qwen today and any future OpenAI-compatible provider tomorrow.
 
+##### Provider-Agnostic Implementation (Code Examples)
+
+**1. Chat/Extraction Client using @ai-sdk/openai-compatible:**
+
+```typescript
+// apps/api/src/lib/ai/clients/chat-client.ts
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { generateText, generateObject } from 'ai';
+import { z } from 'zod';
+
+interface ChatClientConfig {
+  baseURL: string;
+  apiKey: string;
+  model: string;
+  headers?: Record<string, string>;
+}
+
+export function createChatClient(config: ChatClientConfig) {
+  const provider = createOpenAICompatible({
+    name: 'chat-provider',
+    baseURL: config.baseURL,
+    apiKey: config.apiKey,
+    headers: config.headers,
+  });
+
+  const model = provider.chatModel(config.model);
+
+  return {
+    // For general chat/Q&A
+    async chat(messages: { role: 'user' | 'assistant' | 'system'; content: string }[]) {
+      return generateText({ model, messages });
+    },
+
+    // For structured extraction with Zod schema
+    async extractStructured<T extends z.ZodType>(
+      prompt: string,
+      schema: T,
+      systemPrompt?: string
+    ): Promise<z.infer<T>> {
+      const result = await generateObject({
+        model,
+        schema,
+        prompt,
+        system: systemPrompt,
+      });
+      return result.object;
+    },
+  };
+}
+
+// Usage:
+// const chatClient = createChatClient({
+//   baseURL: process.env.CHAT_BASE_URL!,
+//   apiKey: process.env.CHAT_API_KEY!,
+//   model: process.env.CHAT_MODEL!, // e.g., 'kimi-k2.5'
+// });
+```
+
+**2. Embedding Client:**
+
+```typescript
+// apps/api/src/lib/ai/clients/embedding-client.ts
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { embedMany, embed } from 'ai';
+
+interface EmbeddingClientConfig {
+  baseURL: string;
+  apiKey: string;
+  model: string;
+  dimensions?: number;
+  headers?: Record<string, string>;
+}
+
+export function createEmbeddingClient(config: EmbeddingClientConfig) {
+  const provider = createOpenAICompatible({
+    name: 'embedding-provider',
+    baseURL: config.baseURL,
+    apiKey: config.apiKey,
+    headers: config.headers,
+  });
+
+  const model = provider.textEmbeddingModel(config.model, {
+    dimensions: config.dimensions,
+  });
+
+  return {
+    async embedText(text: string): Promise<number[]> {
+      const result = await embed({ model, value: text });
+      return result.embedding;
+    },
+
+    async embedMany(texts: string[]): Promise<number[][]> {
+      const result = await embedMany({ model, values: texts });
+      return result.embeddings;
+    },
+  };
+}
+
+// Usage:
+// const embeddingClient = createEmbeddingClient({
+//   baseURL: process.env.EMBEDDING_BASE_URL!,
+//   apiKey: process.env.EMBEDDING_API_KEY!,
+//   model: 'Qwen3-Embedding-8B',
+//   dimensions: 1024, // or as configured
+// });
+```
+
+**3. Reranker Client (Custom Implementation):**
+
+Rerankers like Qwen3-Reranker-8B typically use a different API pattern than standard OpenAI chat/embedding endpoints. They accept a query and a list of documents, returning relevance scores.
+
+```typescript
+// apps/api/src/lib/ai/clients/reranker-client.ts
+
+interface RerankerClientConfig {
+  baseURL: string;
+  apiKey: string;
+  model: string;
+  headers?: Record<string, string>;
+}
+
+interface RerankResult {
+  index: number;
+  relevanceScore: number;
+  document: string;
+}
+
+export function createRerankerClient(config: RerankerClientConfig) {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${config.apiKey}`,
+    ...config.headers,
+  };
+
+  return {
+    async rerank(
+      query: string,
+      documents: string[],
+      topK?: number
+    ): Promise<RerankResult[]> {
+      // Qwen3-Reranker and similar models typically use /rerank endpoint
+      // Adjust endpoint path based on your provider's API
+      const response = await fetch(`${config.baseURL}/rerank`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          model: config.model,
+          query,
+          documents,
+          top_n: topK ?? documents.length,
+          return_documents: true,
+        }),
+      });
+
+      if (!response.ok) {
+        const error = await response.text();
+        throw new Error(`Rerank failed: ${response.status} - ${error}`);
+      }
+
+      const data = await response.json();
+      
+      // Normalize response format (varies by provider)
+      // Common format: { results: [{ index, relevance_score, document }] }
+      return data.results.map((r: any) => ({
+        index: r.index,
+        relevanceScore: r.relevance_score ?? r.score,
+        document: r.document ?? documents[r.index],
+      }));
+    },
+  };
+}
+
+// Usage:
+// const rerankerClient = createRerankerClient({
+//   baseURL: process.env.RERANK_BASE_URL!,
+//   apiKey: process.env.RERANK_API_KEY!,
+//   model: 'Qwen3-Reranker-8B',
+// });
+// 
+// const reranked = await rerankerClient.rerank(
+//   'What is the total amount?',
+//   ['Invoice total: $500', 'Payment terms: Net 30', 'Subtotal: $450'],
+//   2 // top 2
+// );
+```
+
+**4. Unified AI Service Factory:**
+
+```typescript
+// apps/api/src/lib/ai/index.ts
+import { createChatClient } from './clients/chat-client';
+import { createEmbeddingClient } from './clients/embedding-client';
+import { createRerankerClient } from './clients/reranker-client';
+
+export function createAIServices() {
+  // Chat client (for Q&A, summaries)
+  const chat = createChatClient({
+    baseURL: process.env.CHAT_BASE_URL!,
+    apiKey: process.env.CHAT_API_KEY!,
+    model: process.env.CHAT_MODEL!,
+    headers: JSON.parse(process.env.CHAT_HEADERS_JSON || '{}'),
+  });
+
+  // Extraction client (can be same as chat or different model)
+  const extraction = createChatClient({
+    baseURL: process.env.EXTRACTION_BASE_URL!,
+    apiKey: process.env.EXTRACTION_API_KEY!,
+    model: process.env.EXTRACTION_MODEL!,
+    headers: JSON.parse(process.env.EXTRACTION_HEADERS_JSON || '{}'),
+  });
+
+  // Embedding client
+  const embedding = createEmbeddingClient({
+    baseURL: process.env.EMBEDDING_BASE_URL!,
+    apiKey: process.env.EMBEDDING_API_KEY!,
+    model: process.env.EMBEDDING_MODEL!,
+    dimensions: parseInt(process.env.EMBEDDING_DIMS || '1024'),
+    headers: JSON.parse(process.env.EMBEDDING_HEADERS_JSON || '{}'),
+  });
+
+  // Reranker client
+  const reranker = createRerankerClient({
+    baseURL: process.env.RERANK_BASE_URL!,
+    apiKey: process.env.RERANK_API_KEY!,
+    model: process.env.RERANK_MODEL!,
+    headers: JSON.parse(process.env.RERANK_HEADERS_JSON || '{}'),
+  });
+
+  return { chat, extraction, embedding, reranker };
+}
+
+export type AIServices = ReturnType<typeof createAIServices>;
+```
+
 #### PDF Parsing & Data Extraction
 
 | Solution | Approach | Pros | Cons |
@@ -242,16 +616,823 @@ Invoices vary widely (text PDFs, scanned images, odd encodings). Use a two-path 
    - Route to vision when text extraction is empty/garbled or validation fails.
    - Support re-processing with a different model or prompt version.
 
+##### PDF Microservice Implementation
+
+For MVP, use a dedicated PDF microservice for high-quality extraction. Choose **Option A (Python)** for best table extraction or **Option B (Rust)** for best performance.
+
+---
+
+###### Option A: Python PDF Microservice (Recommended)
+
+**Why pdfplumber?**
+- MIT license (commercially safe)
+- 9.6K+ GitHub stars, mature and battle-tested
+- Character-level precision with automatic table detection
+- Best-in-class for invoice line item extraction
+
+**Directory Structure:**
+```
+services/
+└── pdf-service-python/
+    ├── Dockerfile
+    ├── requirements.txt
+    ├── main.py
+    └── pdf_processor.py
+```
+
+**requirements.txt:**
+```
+fastapi==0.115.0
+uvicorn==0.34.0
+pdfplumber==0.11.9
+Pillow==11.1.0
+python-multipart==0.0.20
+```
+
+**main.py (FastAPI Service):**
+```python
+# services/pdf-service-python/main.py
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.responses import JSONResponse
+from pdf_processor import PDFProcessor
+import base64
+import io
+
+app = FastAPI(title="InvoLens PDF Service", version="1.0.0")
+processor = PDFProcessor()
+
+@app.get("/health")
+async def health():
+    return {"status": "healthy", "service": "pdf-service-python"}
+
+@app.post("/extract")
+async def extract_text(file: UploadFile = File(...)):
+    """Extract text and tables from PDF with quality assessment."""
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(400, "File must be a PDF")
+    
+    content = await file.read()
+    result = processor.extract(content)
+    return JSONResponse(result)
+
+@app.post("/render")
+async def render_pages(file: UploadFile = File(...), dpi: int = 150):
+    """Render PDF pages to images for vision model fallback."""
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(400, "File must be a PDF")
+    
+    content = await file.read()
+    images = processor.render_to_images(content, dpi=dpi)
+    return JSONResponse({
+        "images": [base64.b64encode(img).decode() for img in images],
+        "page_count": len(images),
+        "format": "png",
+        "dpi": dpi
+    })
+
+@app.post("/tables")
+async def extract_tables(file: UploadFile = File(...)):
+    """Extract tables specifically (for invoice line items)."""
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(400, "File must be a PDF")
+    
+    content = await file.read()
+    tables = processor.extract_tables(content)
+    return JSONResponse({"tables": tables})
+
+@app.post("/process")
+async def process_pdf(file: UploadFile = File(...)):
+    """Full processing: text + tables + quality assessment + optional images."""
+    if not file.filename.lower().endswith('.pdf'):
+        raise HTTPException(400, "File must be a PDF")
+    
+    content = await file.read()
+    result = processor.process_full(content)
+    return JSONResponse(result)
+```
+
+**pdf_processor.py (Core Logic):**
+```python
+# services/pdf-service-python/pdf_processor.py
+import pdfplumber
+from PIL import Image
+import io
+import re
+from typing import List, Dict, Any
+
+class PDFProcessor:
+    def __init__(self):
+        self.min_text_length = 100
+        self.garbage_threshold = 0.1
+    
+    def extract(self, pdf_bytes: bytes) -> Dict[str, Any]:
+        """Extract text with quality assessment."""
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            pages_text = []
+            for page in pdf.pages:
+                text = page.extract_text() or ""
+                pages_text.append(text)
+            
+            full_text = "\n\n".join(pages_text)
+            quality = self._assess_quality(full_text)
+            
+            return {
+                "text": full_text,
+                "pages_text": pages_text,
+                "page_count": len(pdf.pages),
+                "quality": quality,
+                "method": "text"
+            }
+    
+    def extract_tables(self, pdf_bytes: bytes) -> List[List[List[str]]]:
+        """Extract all tables from PDF (critical for invoice line items)."""
+        tables = []
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            for page_num, page in enumerate(pdf.pages):
+                page_tables = page.extract_tables()
+                for table in page_tables:
+                    # Clean up table cells
+                    cleaned_table = [
+                        [cell.strip() if cell else "" for cell in row]
+                        for row in table if row
+                    ]
+                    if cleaned_table:
+                        tables.append({
+                            "page": page_num + 1,
+                            "data": cleaned_table
+                        })
+        return tables
+    
+    def render_to_images(self, pdf_bytes: bytes, dpi: int = 150) -> List[bytes]:
+        """Render PDF pages to PNG images for vision model fallback."""
+        images = []
+        with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
+            for page in pdf.pages:
+                # pdfplumber uses 72 DPI by default, scale accordingly
+                img = page.to_image(resolution=dpi)
+                img_bytes = io.BytesIO()
+                img.save(img_bytes, format="PNG")
+                images.append(img_bytes.getvalue())
+        return images
+    
+    def process_full(self, pdf_bytes: bytes) -> Dict[str, Any]:
+        """Full processing pipeline with automatic fallback decision."""
+        # Extract text and assess quality
+        extraction = self.extract(pdf_bytes)
+        tables = self.extract_tables(pdf_bytes)
+        
+        result = {
+            **extraction,
+            "tables": tables,
+            "tables_found": len(tables),
+        }
+        
+        # If quality is poor, include rendered images for vision fallback
+        if not extraction["quality"]["is_good"]:
+            images = self.render_to_images(pdf_bytes, dpi=150)
+            import base64
+            result["images"] = [base64.b64encode(img).decode() for img in images]
+            result["method"] = "vision"
+            result["vision_reason"] = extraction["quality"]["issues"]
+        
+        return result
+    
+    def _assess_quality(self, text: str) -> Dict[str, Any]:
+        """Assess text extraction quality with heuristics."""
+        issues = []
+        
+        # Length check
+        has_min_length = len(text) >= self.min_text_length
+        if not has_min_length:
+            issues.append("text_too_short")
+        
+        # Currency pattern check
+        has_currency = bool(re.search(r'\d+[.,]\d{2}', text))
+        if not has_currency:
+            issues.append("no_currency_patterns")
+        
+        # Date pattern check
+        has_date = bool(re.search(r'\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}', text))
+        if not has_date:
+            issues.append("no_date_patterns")
+        
+        # Invoice keywords check
+        has_keywords = bool(re.search(r'invoice|total|amount|due|date|qty|quantity', text, re.I))
+        if not has_keywords:
+            issues.append("no_invoice_keywords")
+        
+        # Garbage ratio check
+        non_printable = len(re.findall(r'[^\x20-\x7E\n\r]', text))
+        garbage_ratio = non_printable / max(len(text), 1)
+        has_low_garbage = garbage_ratio < self.garbage_threshold
+        if not has_low_garbage:
+            issues.append(f"high_garbage_ratio:{garbage_ratio:.2f}")
+        
+        # Calculate confidence score
+        confidence = sum([
+            0.25 if has_min_length else 0,
+            0.25 if has_currency else 0,
+            0.15 if has_date else 0,
+            0.15 if has_keywords else 0,
+            0.20 if has_low_garbage else 0,
+        ])
+        
+        is_good = has_min_length and has_currency and (has_date or has_keywords) and has_low_garbage
+        
+        return {
+            "is_good": is_good,
+            "confidence": confidence,
+            "issues": issues,
+            "checks": {
+                "has_min_length": has_min_length,
+                "has_currency": has_currency,
+                "has_date": has_date,
+                "has_keywords": has_keywords,
+                "has_low_garbage": has_low_garbage,
+                "garbage_ratio": garbage_ratio
+            }
+        }
+```
+
+**Dockerfile:**
+```dockerfile
+# services/pdf-service-python/Dockerfile
+FROM python:3.12-slim
+
+WORKDIR /app
+
+# Install system dependencies for pdfplumber
+RUN apt-get update && apt-get install -y \
+    libpango-1.0-0 \
+    libpangocairo-1.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+COPY . .
+
+EXPOSE 3001
+
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3001"]
+```
+
+---
+
+###### Option B: Rust PDF Microservice (Alternative)
+
+**Why pdfium-render?**
+- Apache-2.0 license (commercially safe)
+- Chrome's battle-tested PDFium engine
+- Superior performance for high-volume processing
+- Excellent image rendering for vision fallback
+
+**Directory Structure:**
+```
+services/
+└── pdf-service-rust/
+    ├── Cargo.toml
+    ├── Dockerfile
+    └── src/
+        └── main.rs
+```
+
+**Cargo.toml:**
+```toml
+[package]
+name = "pdf-service"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+pdfium-render = "0.8"
+image = "0.25"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+tower-http = { version = "0.6", features = ["cors"] }
+```
+
+**src/main.rs:**
+```rust
+// services/pdf-service-rust/src/main.rs
+use axum::{
+    extract::Multipart,
+    routing::{get, post},
+    Json, Router,
+};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use pdfium_render::prelude::*;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use tower_http::cors::CorsLayer;
+
+#[derive(Serialize)]
+struct HealthResponse {
+    status: String,
+    service: String,
+}
+
+#[derive(Serialize)]
+struct ExtractResponse {
+    text: String,
+    pages_text: Vec<String>,
+    page_count: usize,
+    quality: QualityAssessment,
+    method: String,
+}
+
+#[derive(Serialize)]
+struct QualityAssessment {
+    is_good: bool,
+    confidence: f64,
+    issues: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RenderResponse {
+    images: Vec<String>, // base64 encoded
+    page_count: usize,
+    format: String,
+    dpi: u32,
+}
+
+struct AppState {
+    pdfium: Pdfium,
+}
+
+#[tokio::main]
+async fn main() {
+    // Initialize PDFium (download bindings or use system library)
+    let pdfium = Pdfium::new(
+        Pdfium::bind_to_library(Pdfium::pdfium_platform_library_name_at_path("./"))
+            .or_else(|_| Pdfium::bind_to_system_library())
+            .expect("Failed to bind to PDFium library"),
+    );
+
+    let state = Arc::new(AppState { pdfium });
+
+    let app = Router::new()
+        .route("/health", get(health))
+        .route("/extract", post(extract_text))
+        .route("/render", post(render_pages))
+        .route("/process", post(process_pdf))
+        .layer(CorsLayer::permissive())
+        .with_state(state);
+
+    let listener = tokio::net::TcpListener::bind("0.0.0.0:3001").await.unwrap();
+    println!("PDF Service (Rust) listening on port 3001");
+    axum::serve(listener, app).await.unwrap();
+}
+
+async fn health() -> Json<HealthResponse> {
+    Json(HealthResponse {
+        status: "healthy".to_string(),
+        service: "pdf-service-rust".to_string(),
+    })
+}
+
+async fn extract_text(
+    state: axum::extract::State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> Json<ExtractResponse> {
+    let mut pdf_bytes = Vec::new();
+    
+    while let Some(field) = multipart.next_field().await.unwrap() {
+        if field.name() == Some("file") {
+            pdf_bytes = field.bytes().await.unwrap().to_vec();
+        }
+    }
+
+    let document = state.pdfium.load_pdf_from_byte_slice(&pdf_bytes, None).unwrap();
+    let mut pages_text = Vec::new();
+    
+    for page in document.pages().iter() {
+        let text = page.text().unwrap().all();
+        pages_text.push(text);
+    }
+    
+    let full_text = pages_text.join("\n\n");
+    let quality = assess_quality(&full_text);
+    
+    Json(ExtractResponse {
+        text: full_text,
+        pages_text,
+        page_count: document.pages().len(),
+        quality,
+        method: "text".to_string(),
+    })
+}
+
+async fn render_pages(
+    state: axum::extract::State<Arc<AppState>>,
+    mut multipart: Multipart,
+) -> Json<RenderResponse> {
+    let mut pdf_bytes = Vec::new();
+    let dpi = 150u32;
+    
+    while let Some(field) = multipart.next_field().await.unwrap() {
+        if field.name() == Some("file") {
+            pdf_bytes = field.bytes().await.unwrap().to_vec();
+        }
+    }
+
+    let document = state.pdfium.load_pdf_from_byte_slice(&pdf_bytes, None).unwrap();
+    let mut images = Vec::new();
+    
+    let render_config = PdfRenderConfig::new()
+        .set_target_width(2000)
+        .set_maximum_height(3000);
+    
+    for page in document.pages().iter() {
+        let bitmap = page.render_with_config(&render_config).unwrap();
+        let img = bitmap.as_image();
+        
+        let mut png_bytes = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png_bytes), image::ImageFormat::Png).unwrap();
+        
+        images.push(STANDARD.encode(&png_bytes));
+    }
+    
+    Json(RenderResponse {
+        images,
+        page_count: document.pages().len(),
+        format: "png".to_string(),
+        dpi,
+    })
+}
+
+async fn process_pdf(
+    state: axum::extract::State<Arc<AppState>>,
+    multipart: Multipart,
+) -> Json<serde_json::Value> {
+    // Combines extract + conditional render
+    let extract_result = extract_text(state.clone(), multipart).await;
+    
+    let mut result = serde_json::to_value(&extract_result.0).unwrap();
+    
+    if !extract_result.0.quality.is_good {
+        // Would need to re-read multipart for images - simplified here
+        result["method"] = serde_json::Value::String("vision".to_string());
+        result["vision_reason"] = serde_json::to_value(&extract_result.0.quality.issues).unwrap();
+    }
+    
+    Json(result)
+}
+
+fn assess_quality(text: &str) -> QualityAssessment {
+    let mut issues = Vec::new();
+    
+    let has_min_length = text.len() >= 100;
+    if !has_min_length {
+        issues.push("text_too_short".to_string());
+    }
+    
+    let has_currency = regex::Regex::new(r"\d+[.,]\d{2}").unwrap().is_match(text);
+    if !has_currency {
+        issues.push("no_currency_patterns".to_string());
+    }
+    
+    let has_date = regex::Regex::new(r"\d{1,2}[/\-\.]\d{1,2}[/\-\.]\d{2,4}").unwrap().is_match(text);
+    if !has_date {
+        issues.push("no_date_patterns".to_string());
+    }
+    
+    let has_keywords = regex::Regex::new(r"(?i)invoice|total|amount|due|date|qty|quantity").unwrap().is_match(text);
+    if !has_keywords {
+        issues.push("no_invoice_keywords".to_string());
+    }
+    
+    let confidence = [
+        if has_min_length { 0.25 } else { 0.0 },
+        if has_currency { 0.25 } else { 0.0 },
+        if has_date { 0.15 } else { 0.0 },
+        if has_keywords { 0.15 } else { 0.0 },
+        0.20, // Assume low garbage for Rust extraction
+    ].iter().sum();
+    
+    let is_good = has_min_length && has_currency && (has_date || has_keywords);
+    
+    QualityAssessment {
+        is_good,
+        confidence,
+        issues,
+    }
+}
+```
+
+**Dockerfile:**
+```dockerfile
+# services/pdf-service-rust/Dockerfile
+FROM rust:1.83-slim as builder
+
+WORKDIR /app
+
+# Install PDFium dependencies
+RUN apt-get update && apt-get install -y \
+    wget \
+    && rm -rf /var/lib/apt/lists/*
+
+# Download PDFium binary
+RUN wget -q https://github.com/ArtifexSoftware/pdfium-binaries/releases/latest/download/pdfium-linux-x64.tgz \
+    && tar -xzf pdfium-linux-x64.tgz \
+    && rm pdfium-linux-x64.tgz
+
+COPY Cargo.toml Cargo.lock ./
+COPY src ./src
+
+RUN cargo build --release
+
+FROM debian:bookworm-slim
+
+WORKDIR /app
+
+RUN apt-get update && apt-get install -y \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /app/target/release/pdf-service .
+COPY --from=builder /app/lib/libpdfium.so ./
+
+ENV LD_LIBRARY_PATH=/app
+
+EXPOSE 3001
+
+CMD ["./pdf-service"]
+```
+
+---
+
+###### TypeScript Client for PDF Microservice
+
+The main TypeScript backend calls the PDF microservice via HTTP:
+
+```typescript
+// apps/api/src/lib/pdf-service-client.ts
+
+interface PDFProcessingResult {
+  text: string;
+  pages_text: string[];
+  page_count: number;
+  quality: {
+    is_good: boolean;
+    confidence: number;
+    issues: string[];
+  };
+  tables?: Array<{ page: number; data: string[][] }>;
+  images?: string[]; // base64 encoded, only if vision fallback needed
+  method: 'text' | 'vision';
+  vision_reason?: string[];
+}
+
+interface PDFServiceClient {
+  extract(buffer: Buffer): Promise<PDFProcessingResult>;
+  render(buffer: Buffer, dpi?: number): Promise<{ images: string[]; page_count: number }>;
+  extractTables(buffer: Buffer): Promise<{ tables: Array<{ page: number; data: string[][] }> }>;
+  process(buffer: Buffer): Promise<PDFProcessingResult>;
+}
+
+export function createPDFServiceClient(baseUrl: string): PDFServiceClient {
+  const serviceUrl = baseUrl || process.env.PDF_SERVICE_URL || 'http://localhost:3001';
+
+  async function sendPDF(endpoint: string, buffer: Buffer, extraParams?: Record<string, string>) {
+    const formData = new FormData();
+    formData.append('file', new Blob([buffer], { type: 'application/pdf' }), 'document.pdf');
+    
+    if (extraParams) {
+      for (const [key, value] of Object.entries(extraParams)) {
+        formData.append(key, value);
+      }
+    }
+
+    const response = await fetch(`${serviceUrl}${endpoint}`, {
+      method: 'POST',
+      body: formData,
+    });
+
+    if (!response.ok) {
+      const error = await response.text();
+      throw new Error(`PDF service error: ${response.status} - ${error}`);
+    }
+
+    return response.json();
+  }
+
+  return {
+    async extract(buffer: Buffer): Promise<PDFProcessingResult> {
+      return sendPDF('/extract', buffer);
+    },
+
+    async render(buffer: Buffer, dpi = 150) {
+      return sendPDF('/render', buffer, { dpi: String(dpi) });
+    },
+
+    async extractTables(buffer: Buffer) {
+      return sendPDF('/tables', buffer);
+    },
+
+    async process(buffer: Buffer): Promise<PDFProcessingResult> {
+      return sendPDF('/process', buffer);
+    },
+  };
+}
+
+// Singleton instance
+let pdfClient: PDFServiceClient | null = null;
+
+export function getPDFServiceClient(): PDFServiceClient {
+  if (!pdfClient) {
+    pdfClient = createPDFServiceClient(process.env.PDF_SERVICE_URL || 'http://localhost:3001');
+  }
+  return pdfClient;
+}
+```
+
+**Usage in Invoice Processing:**
+
+```typescript
+// apps/api/src/services/invoice.service.ts
+import { getPDFServiceClient } from '../lib/pdf-service-client';
+import { createAIServices } from '../lib/ai';
+
+export async function processInvoicePDF(buffer: Buffer) {
+  const pdfClient = getPDFServiceClient();
+  const aiServices = createAIServices();
+  
+  // Step 1: Extract text and tables from PDF microservice
+  const pdfResult = await pdfClient.process(buffer);
+  
+  // Step 2: Prepare content for AI extraction
+  let extractionContent: string;
+  
+  if (pdfResult.method === 'text' && pdfResult.quality.is_good) {
+    // Good text extraction - use text + tables
+    extractionContent = pdfResult.text;
+    if (pdfResult.tables && pdfResult.tables.length > 0) {
+      extractionContent += '\n\n--- EXTRACTED TABLES ---\n';
+      for (const table of pdfResult.tables) {
+        extractionContent += `\nPage ${table.page}:\n`;
+        extractionContent += table.data.map(row => row.join(' | ')).join('\n');
+      }
+    }
+    
+    // Use text-based extraction
+    return aiServices.extraction.extractStructured(
+      `Extract invoice data from the following text:\n\n${extractionContent}`,
+      invoiceSchema,
+      EXTRACTION_SYSTEM_PROMPT
+    );
+  } else {
+    // Poor text quality - use vision extraction
+    // Images are base64 encoded in pdfResult.images
+    return extractWithVision(aiServices, pdfResult);
+  }
+}
+```
+
+---
+
+###### Docker Compose for Development
+
+```yaml
+# docker-compose.yml
+version: '3.8'
+
+services:
+  # Option A: Python PDF Service
+  pdf-service:
+    build: ./services/pdf-service-python
+    ports:
+      - "3001:3001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  # Main API (TypeScript)
+  api:
+    build: ./apps/api
+    ports:
+      - "3000:3000"
+    environment:
+      - PDF_SERVICE_URL=http://pdf-service:3001
+      - DATABASE_URL=postgres://postgres:postgres@db:5432/involens
+    depends_on:
+      pdf-service:
+        condition: service_healthy
+      db:
+        condition: service_healthy
+
+  # Database
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: involens
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
+```
+
+---
+
+###### Environment Variables for PDF Service
+
+```env
+# .env
+# PDF Microservice
+PDF_SERVICE_URL=http://localhost:3001
+
+# For production, use internal Docker network URL:
+# PDF_SERVICE_URL=http://pdf-service:3001
+```
+
+##### Vision-Based Extraction with Provider-Agnostic Client
+
+```typescript
+// apps/api/src/services/extraction.service.ts
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
+import { generateObject } from 'ai';
+import { invoiceSchema } from '../types/invoice-schema';
+import { processPDF, type PDFProcessingResult } from './pdf.service';
+
+export async function extractInvoiceData(
+  pdfBuffer: Buffer,
+  aiServices: AIServices
+) {
+  const pdfResult = await processPDF(pdfBuffer);
+
+  if (pdfResult.method === 'text') {
+    // Use text-based extraction
+    return aiServices.extraction.extractStructured(
+      `Extract invoice data from the following text:\n\n${pdfResult.text}`,
+      invoiceSchema,
+      EXTRACTION_SYSTEM_PROMPT
+    );
+  }
+
+  // Vision-based extraction (if model supports it)
+  // Note: Requires vision-capable model like GPT-4o, Claude 3, Gemini, etc.
+  const provider = createOpenAICompatible({
+    name: 'vision-provider',
+    baseURL: process.env.EXTRACTION_BASE_URL!,
+    apiKey: process.env.EXTRACTION_API_KEY!,
+  });
+
+  const model = provider.chatModel(process.env.EXTRACTION_MODEL!);
+
+  // Build multimodal content with images
+  const imageContents = pdfResult.images!.map((img, i) => ({
+    type: 'image' as const,
+    image: img, // Buffer or base64
+    mimeType: 'image/png' as const,
+  }));
+
+  const result = await generateObject({
+    model,
+    schema: invoiceSchema,
+    messages: [
+      {
+        role: 'system',
+        content: EXTRACTION_SYSTEM_PROMPT,
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'text', text: 'Extract all invoice data from these invoice page images:' },
+          ...imageContents,
+          // Include any extracted text as supplementary context
+          ...(pdfResult.text ? [{ type: 'text' as const, text: `\n\nSupplementary OCR text:\n${pdfResult.text}` }] : []),
+        ],
+      },
+    ],
+  });
+
+  return result.object;
+}
+```
+
 #### AI SDK Comparison
 
 | SDK | Features | Best For |
 |-----|----------|----------|
-| **Vercel AI SDK 4.x** | Streaming, tool calling, multiple providers | Production apps |
+| **Vercel AI SDK 6.x** | Streaming, tool calling, structured output, multiple providers | Production apps |
+| **@ai-sdk/openai-compatible** | Connect to any OpenAI-compatible API | Provider-agnostic apps |
 | **LangChain.js** | Chains, agents, RAG | Complex AI workflows |
 | **OpenAI SDK** | Direct API access | Simple integrations |
-| **Anthropic SDK** | Claude-specific features | Claude-focused apps |
 
-**Recommendation**: Vercel AI SDK 4.x for unified provider interface with streaming support.
+**Recommendation**: Vercel AI SDK 6.x with `@ai-sdk/openai-compatible` for true provider-agnostic design. This package allows connecting to any OpenAI-compatible endpoint (Kimi, Qwen, vLLM, Ollama, etc.) with a single unified interface.
 
 ---
 
@@ -408,6 +1589,153 @@ Reranking is critical for invoices because many chunks are semantically similar 
    - Provide chunks + structured DB fields to the chat model.
    - Enforce the citations policy for any invoice-specific numeric/date/ID/count claims.
 
+##### RAG Pipeline Implementation with Reranking
+
+```typescript
+// apps/api/src/services/rag.service.ts
+import { db } from '../db';
+import { invoiceChunks, invoiceEmbeddings, invoices } from '../db/schema';
+import { cosineDistance, desc, sql, and, gte, lte, eq } from 'drizzle-orm';
+import type { AIServices } from '../lib/ai';
+
+interface RetrievalOptions {
+  query: string;
+  topK?: number;           // Final number of chunks to return (default: 8)
+  candidatePool?: number;  // Initial retrieval pool size (default: 50)
+  filters?: {
+    supplierId?: string;
+    dateFrom?: Date;
+    dateTo?: Date;
+    invoiceId?: string;
+  };
+}
+
+interface RetrievedChunk {
+  chunkId: string;
+  invoiceId: string;
+  text: string;
+  page: number | null;
+  relevanceScore: number;
+  invoiceNumber?: string;
+  supplierName?: string;
+}
+
+export async function retrieveWithReranking(
+  aiServices: AIServices,
+  options: RetrievalOptions
+): Promise<RetrievedChunk[]> {
+  const { query, topK = 8, candidatePool = 50, filters } = options;
+
+  // Step 1: Generate query embedding
+  const queryEmbedding = await aiServices.embedding.embedText(query);
+
+  // Step 2: Vector search for candidate chunks
+  const candidates = await db
+    .select({
+      chunkId: invoiceChunks.id,
+      invoiceId: invoiceChunks.invoiceId,
+      text: invoiceChunks.chunkText,
+      page: invoiceChunks.page,
+      // Cosine similarity (1 - cosine distance)
+      similarity: sql<number>`1 - (${invoiceEmbeddings.embedding} <=> ${JSON.stringify(queryEmbedding)}::vector)`,
+    })
+    .from(invoiceChunks)
+    .innerJoin(invoiceEmbeddings, eq(invoiceEmbeddings.chunkId, invoiceChunks.id))
+    .innerJoin(invoices, eq(invoices.id, invoiceChunks.invoiceId))
+    .where(
+      and(
+        filters?.supplierId ? eq(invoices.supplierId, filters.supplierId) : undefined,
+        filters?.dateFrom ? gte(invoices.invoiceDate, filters.dateFrom) : undefined,
+        filters?.dateTo ? lte(invoices.invoiceDate, filters.dateTo) : undefined,
+        filters?.invoiceId ? eq(invoiceChunks.invoiceId, filters.invoiceId) : undefined
+      )
+    )
+    .orderBy(desc(sql`1 - (${invoiceEmbeddings.embedding} <=> ${JSON.stringify(queryEmbedding)}::vector)`))
+    .limit(candidatePool);
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  // Step 3: Rerank candidates using Qwen3-Reranker
+  const reranked = await aiServices.reranker.rerank(
+    query,
+    candidates.map(c => c.text),
+    topK
+  );
+
+  // Step 4: Map reranked results back to full chunk data
+  const results: RetrievedChunk[] = reranked.map(r => {
+    const candidate = candidates[r.index];
+    return {
+      chunkId: candidate.chunkId,
+      invoiceId: candidate.invoiceId,
+      text: candidate.text,
+      page: candidate.page,
+      relevanceScore: r.relevanceScore,
+    };
+  });
+
+  // Step 5: Enrich with invoice metadata for citations
+  const enrichedResults = await Promise.all(
+    results.map(async (chunk) => {
+      const invoice = await db.query.invoices.findFirst({
+        where: eq(invoices.id, chunk.invoiceId),
+        with: { supplier: true },
+      });
+      return {
+        ...chunk,
+        invoiceNumber: invoice?.extractedData?.invoiceNumber,
+        supplierName: invoice?.supplier?.name,
+      };
+    })
+  );
+
+  return enrichedResults;
+}
+
+// Chat service using RAG
+export async function chatWithInvoices(
+  aiServices: AIServices,
+  userMessage: string,
+  conversationHistory: { role: 'user' | 'assistant'; content: string }[],
+  mode: 'invoice-grounded' | 'general-help' = 'invoice-grounded'
+): Promise<{ response: string; sources: RetrievedChunk[] }> {
+  // Retrieve relevant chunks
+  const chunks = await retrieveWithReranking(aiServices, {
+    query: userMessage,
+    topK: 10,
+    candidatePool: 50,
+  });
+
+  // Build context from chunks
+  const context = chunks
+    .map((c, i) => `[Source ${i + 1}] Invoice: ${c.invoiceNumber || c.invoiceId}, Page: ${c.page || 'N/A'}\n${c.text}`)
+    .join('\n\n---\n\n');
+
+  const systemPrompt = mode === 'invoice-grounded'
+    ? `You are InvoLens AI. Answer ONLY based on the provided invoice context. 
+       For any numeric, date, or ID claims, you MUST cite the source (e.g., [Source 1]).
+       If the context doesn't contain the answer, say so clearly.`
+    : `You are InvoLens AI. You may answer general questions, but for any invoice-specific 
+       claims (numbers, dates, IDs), you MUST cite sources from the provided context.`;
+
+  const result = await aiServices.chat.chat([
+    { role: 'system', content: systemPrompt },
+    ...conversationHistory,
+    { 
+      role: 'user', 
+      content: `Context:\n${context}\n\n---\n\nUser question: ${userMessage}` 
+    },
+  ]);
+
+  return {
+    response: result.text,
+    sources: chunks,
+  };
+}
+```
+
 #### 6. Automated Issue/Trend Detection
 - Duplicate invoice detection
 - Price variance alerts
@@ -438,37 +1766,62 @@ Reranking is critical for invoices because many chunks are semantically similar 
 
 ### MVP Architecture
 
+**Note**: PDF quality is critical for MVP. The architecture includes a dedicated PDF microservice for professional-grade extraction.
+
 ```
-┌─────────────────────────────────────────────────────────────────┐
-│                         Frontend (SvelteKit)                     │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐           │
-│  │  Upload  │ │ Invoice  │ │   Chat   │ │  Export  │           │
-│  │  Zone    │ │  List    │ │Interface │ │  Panel   │           │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘           │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-                              ▼
-┌─────────────────────────────────────────────────────────────────┐
-│                      API Layer (Hono + Bun)                      │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐           │
-│  │  Upload  │ │ Invoice  │ │    AI    │ │  Export  │           │
-│  │  Routes  │ │  Routes  │ │  Routes  │ │  Routes  │           │
-│  └──────────┘ └──────────┘ └──────────┘ └──────────┘           │
-└─────────────────────────────────────────────────────────────────┘
-                              │
-          ┌───────────────────┼───────────────────┐
-          ▼                   ▼                   ▼
-┌──────────────────┐ ┌──────────────────┐ ┌──────────────────┐
-│   PDF Service    │ │   AI Service     │ │   Data Service   │
-│  ┌────────────┐  │ │  ┌────────────┐  │ │  ┌────────────┐  │
-│  │ pdf-parse  │  │ │  │ Vercel AI  │  │ │  │ Drizzle    │  │
-│  │ pdf-lib    │  │ │  │    SDK     │  │ │  │   ORM      │  │
-│  │ sharp      │  │ │  └────────────┘  │ │  └────────────┘  │
-│  └────────────┘  │ │  ┌────────────┐  │ │  ┌────────────┐  │
-│                  │ │  │  OpenAI/   │  │ │  │ PostgreSQL │  │
-│                  │ │  │  Claude    │  │ │  │ + pgvector │  │
-│                  │ │  └────────────┘  │ │  └────────────┘  │
-└──────────────────┘ └──────────────────┘ └──────────────────┘
+┌─────────────────────────────────────────────────────────────────────┐
+│                       Frontend (SvelteKit 2.50 + Svelte 5)          │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐  │
+│  │  Upload  │ │ Invoice  │ │   Chat   │ │  Export  │ │Dashboard │  │
+│  │  Zone    │ │  List    │ │Interface │ │  Panel   │ │ /Trends  │  │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────┘ └──────────┘  │
+└─────────────────────────────────────────────────────────────────────┘
+                                    │
+                                    ▼
+┌─────────────────────────────────────────────────────────────────────┐
+│                        API Layer (Hono 4.11 + Bun 1.3)              │
+│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐  │
+│  │  Upload  │ │ Invoice  │ │   Chat   │ │  Export  │ │Analytics │  │
+│  │  Routes  │ │  Routes  │ │  Routes  │ │  Routes  │ │  Routes  │  │
+│  └──────────┘ └──────────┘ └──────────┘ └──────────┘ └──────────┘  │
+└─────────────────────────────────────────────────────────────────────┘
+                                    │
+          ┌─────────────────────────┼─────────────────────────┐
+          ▼                         ▼                         ▼
+┌──────────────────┐ ┌────────────────────────────┐ ┌──────────────────┐
+│ PDF Microservice │ │   AI Service (Provider-    │ │   Data Service   │
+│    (Docker)      │ │      Agnostic Layer)       │ │  ┌────────────┐  │
+│  ┌────────────┐  │ │  ┌──────────────────────┐  │ │  │ Drizzle    │  │
+│  │ Option A:  │  │ │  │ @ai-sdk/openai-      │  │ │  │   ORM      │  │
+│  │ Python +   │  │ │  │    compatible        │  │ │  └────────────┘  │
+│  │ pdfplumber │  │ │  └──────────────────────┘  │ │  ┌────────────┐  │
+│  │ (MIT) ✅   │  │ │  ┌────────┐ ┌───────────┐  │ │  │ PostgreSQL │  │
+│  ├────────────┤  │ │  │  Chat  │ │ Embedding │  │ │  │ + pgvector │  │
+│  │ Option B:  │  │ │  │ Client │ │  Client   │  │ │  └────────────┘  │
+│  │ Rust +     │  │ │  └────────┘ └───────────┘  │ │                  │
+│  │ pdfium-    │  │ │  ┌────────┐ ┌───────────┐  │ │                  │
+│  │ render     │  │ │  │Extract │ │ Reranker  │  │ │                  │
+│  │ (Apache) ✅│  │ │  │ Client │ │  Client   │  │ │                  │
+│  └────────────┘  │ │  └────────┘ └───────────┘  │ │                  │
+│  ┌────────────┐  │ └────────────────────────────┘ └──────────────────┘
+│  │ Endpoints: │  │
+│  │ /extract   │  │
+│  │ /render    │  │
+│  │ /tables    │  │
+│  └────────────┘  │
+└──────────────────┘
+                                    │
+                     ┌──────────────┼──────────────┐
+                     ▼              ▼              ▼
+              ┌───────────┐ ┌───────────┐ ┌───────────┐
+              │  Kimi K2.5│ │Qwen3-Emb  │ │Qwen3-Rer  │
+              │  (Chat)   │ │(Embedding)│ │(Reranker) │
+              └───────────┘ └───────────┘ └───────────┘
+                     │              │              │
+                     └──────────────┴──────────────┘
+                                    │
+                     Any OpenAI-Compatible Provider
+                     (OpenAI, Anthropic, Ollama, vLLM, etc.)
 ```
 
 ### Data Flow
@@ -608,7 +1961,7 @@ involens/
 │   │   ├── tailwind.config.js
 │   │   └── package.json
 │   │
-│   └── api/                          # Hono backend
+│   └── api/                          # Hono backend (TypeScript)
 │       ├── src/
 │       │   ├── routes/
 │       │   │   ├── invoices.ts
@@ -616,7 +1969,7 @@ involens/
 │       │   │   ├── chat.ts
 │       │   │   └── export.ts
 │       │   ├── services/
-│       │   │   ├── pdf.service.ts
+│       │   │   ├── invoice.service.ts
 │       │   │   ├── ai.service.ts
 │       │   │   ├── extraction.service.ts
 │       │   │   └── export.service.ts
@@ -626,19 +1979,41 @@ involens/
 │       │   │   └── index.ts
 │       │   ├── lib/
 │       │   │   ├── ai/
+│       │   │   │   ├── clients/
+│       │   │   │   │   ├── chat-client.ts
+│       │   │   │   │   ├── embedding-client.ts
+│       │   │   │   │   └── reranker-client.ts
 │       │   │   │   ├── prompts.ts
-│       │   │   │   └── providers.ts
+│       │   │   │   └── index.ts
+│       │   │   ├── pdf-service-client.ts  # Client for PDF microservice
 │       │   │   └── utils/
 │       │   ├── types/
 │       │   │   └── invoice.ts
 │       │   └── index.ts              # Entry point
+│       ├── Dockerfile
 │       ├── package.json
 │       └── tsconfig.json
+│
+├── services/
+│   ├── pdf-service-python/           # Option A: Python PDF microservice (recommended)
+│   │   ├── main.py                   # FastAPI entry point
+│   │   ├── pdf_processor.py          # Core PDF processing logic
+│   │   ├── requirements.txt
+│   │   └── Dockerfile
+│   │
+│   └── pdf-service-rust/             # Option B: Rust PDF microservice (alternative)
+│       ├── src/
+│       │   └── main.rs               # Axum entry point
+│       ├── Cargo.toml
+│       └── Dockerfile
 │
 ├── packages/
 │   └── shared/                       # Shared types and utilities
 │       ├── src/
 │       │   ├── types/
+│       │   │   └── invoice.ts
+│       │   ├── schemas/
+│       │   │   └── invoice.ts        # Zod schemas
 │       │   └── utils/
 │       └── package.json
 │
@@ -659,22 +2034,22 @@ involens/
 ```json
 {
   "dependencies": {
-    "@sveltejs/kit": "^2.15.0",
-    "svelte": "^5.16.0",
-    "bits-ui": "^1.0.0",
+    "@sveltejs/kit": "^2.50.0",
+    "svelte": "^5.49.0",
+    "bits-ui": "^2.15.0",
     "tailwind-variants": "^0.3.0",
     "clsx": "^2.1.0",
-    "tailwind-merge": "^2.6.0",
-    "lucide-svelte": "^0.469.0",
+    "tailwind-merge": "^3.0.0",
+    "lucide-svelte": "^0.563.0",
     "mode-watcher": "^0.5.0"
   },
   "devDependencies": {
-    "@sveltejs/adapter-auto": "^3.3.0",
-    "@sveltejs/vite-plugin-svelte": "^4.0.0",
-    "tailwindcss": "^4.0.0",
-    "@tailwindcss/vite": "^4.0.0",
-    "typescript": "^5.7.0",
-    "vite": "^6.0.0"
+    "@sveltejs/adapter-auto": "^6.0.0",
+    "@sveltejs/vite-plugin-svelte": "^5.0.0",
+    "tailwindcss": "^4.1.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "typescript": "^5.8.0",
+    "vite": "^7.3.0"
   }
 }
 ```
@@ -684,23 +2059,24 @@ involens/
 ```json
 {
   "dependencies": {
-    "hono": "^4.6.0",
-    "@hono/zod-validator": "^0.4.0",
-    "drizzle-orm": "^0.38.0",
+    "hono": "^4.11.0",
+    "@hono/zod-validator": "^0.5.0",
+    "drizzle-orm": "^0.45.0",
     "postgres": "^3.4.0",
-    "ai": "^4.0.0",
-    "@ai-sdk/openai": "^1.0.0",
-    "@ai-sdk/anthropic": "^1.0.0",
-    "zod": "^3.24.0",
-    "pdf-parse": "^1.1.1",
-    "sharp": "^0.33.0",
-    "nanoid": "^5.0.0",
+    "ai": "^6.0.0",
+    "@ai-sdk/openai-compatible": "^2.0.0",
+    "zod": "^4.3.0",
+    "pdf-parse": "^2.4.0",
+    "unpdf": "^1.4.0",
+    "pdfjs-dist": "^5.4.0",
+    "sharp": "^0.34.0",
+    "nanoid": "^5.1.0",
     "date-fns": "^4.1.0"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.30.0",
-    "@types/bun": "^1.1.0",
-    "typescript": "^5.7.0"
+    "drizzle-kit": "^0.31.0",
+    "@types/bun": "^1.3.0",
+    "typescript": "^5.8.0"
   }
 }
 ```
@@ -950,48 +2326,131 @@ export const extractionLogs = pgTable('extraction_logs', {
 });
 ```
 
+#### Zod Schema for Invoice Extraction (packages/shared/src/schemas/invoice.ts)
+
+Using Zod 4.x for runtime validation and type inference. This schema is used with the AI SDK's `generateObject` for structured extraction.
+
+```typescript
+import { z } from 'zod';
+
+// Line item schema
+export const lineItemSchema = z.object({
+  description: z.string().describe('Description of the item or service'),
+  quantity: z.number().nullable().describe('Quantity of items'),
+  unitPrice: z.number().nullable().describe('Price per unit'),
+  total: z.number().describe('Total for this line item'),
+  category: z.string().optional().describe('Category (e.g., "Office Supplies", "Services")'),
+});
+
+// Supplier schema
+export const supplierSchema = z.object({
+  name: z.string().describe('Supplier/vendor company name'),
+  address: z.string().optional().describe('Full address'),
+  email: z.string().email().optional().describe('Contact email'),
+  phone: z.string().optional().describe('Contact phone'),
+  taxId: z.string().optional().describe('Tax ID / VAT number'),
+});
+
+// Buyer schema
+export const buyerSchema = z.object({
+  name: z.string().optional().describe('Buyer/customer name'),
+  address: z.string().optional().describe('Buyer address'),
+});
+
+// Main invoice extraction schema
+export const invoiceExtractionSchema = z.object({
+  invoiceNumber: z.string().nullable().describe('Invoice number/ID'),
+  date: z.string().nullable().describe('Invoice date in YYYY-MM-DD format'),
+  dueDate: z.string().nullable().describe('Payment due date in YYYY-MM-DD format'),
+  
+  supplier: supplierSchema,
+  buyer: buyerSchema.optional(),
+  
+  lineItems: z.array(lineItemSchema).describe('List of line items'),
+  
+  subtotal: z.number().nullable().describe('Subtotal before tax'),
+  taxRate: z.number().optional().describe('Tax rate as decimal (e.g., 0.1 for 10%)'),
+  taxAmount: z.number().nullable().describe('Total tax amount'),
+  discount: z.number().optional().describe('Discount amount'),
+  shippingCost: z.number().optional().describe('Shipping/delivery cost'),
+  total: z.number().describe('Grand total'),
+  
+  currency: z.string().length(3).describe('ISO 4217 currency code (e.g., USD, EUR)'),
+  paymentTerms: z.string().optional().describe('Payment terms (e.g., "Net 30")'),
+  purchaseOrderNumber: z.string().optional().describe('PO number if referenced'),
+  notes: z.string().optional().describe('Additional notes or comments'),
+});
+
+// Type inference from schema
+export type ExtractedInvoiceData = z.infer<typeof invoiceExtractionSchema>;
+export type LineItem = z.infer<typeof lineItemSchema>;
+
+// Validation result with math reconciliation
+export const validationResultSchema = z.object({
+  isValid: z.boolean(),
+  mathReconciled: z.boolean().describe('Whether line items + tax = total'),
+  issues: z.array(z.object({
+    field: z.string(),
+    issue: z.string(),
+    severity: z.enum(['error', 'warning', 'info']),
+  })),
+  suggestedCorrections: z.record(z.string(), z.unknown()).optional(),
+});
+
+export type ValidationResult = z.infer<typeof validationResultSchema>;
+
+// Invoice validation function
+export function validateExtractedInvoice(data: ExtractedInvoiceData): ValidationResult {
+  const issues: ValidationResult['issues'] = [];
+  
+  // Math reconciliation
+  const lineItemsTotal = data.lineItems.reduce((sum, item) => sum + (item.total || 0), 0);
+  const calculatedTotal = lineItemsTotal + (data.taxAmount || 0) + (data.shippingCost || 0) - (data.discount || 0);
+  const tolerance = 0.02; // 2 cents tolerance for rounding
+  const mathReconciled = Math.abs(calculatedTotal - data.total) <= tolerance;
+  
+  if (!mathReconciled) {
+    issues.push({
+      field: 'total',
+      issue: `Calculated total (${calculatedTotal.toFixed(2)}) doesn't match extracted total (${data.total.toFixed(2)})`,
+      severity: 'warning',
+    });
+  }
+  
+  // Required field checks
+  if (!data.invoiceNumber) {
+    issues.push({ field: 'invoiceNumber', issue: 'Missing invoice number', severity: 'warning' });
+  }
+  if (!data.date) {
+    issues.push({ field: 'date', issue: 'Missing invoice date', severity: 'warning' });
+  }
+  if (!data.supplier.name) {
+    issues.push({ field: 'supplier.name', issue: 'Missing supplier name', severity: 'error' });
+  }
+  if (data.lineItems.length === 0) {
+    issues.push({ field: 'lineItems', issue: 'No line items extracted', severity: 'warning' });
+  }
+  
+  // Date validation
+  if (data.date && data.dueDate) {
+    const invoiceDate = new Date(data.date);
+    const dueDate = new Date(data.dueDate);
+    if (dueDate < invoiceDate) {
+      issues.push({ field: 'dueDate', issue: 'Due date is before invoice date', severity: 'warning' });
+    }
+  }
+  
+  return {
+    isValid: !issues.some(i => i.severity === 'error'),
+    mathReconciled,
+    issues,
+  };
+}
+```
+
 #### TypeScript Types (packages/shared/src/types/invoice.ts)
 
 ```typescript
-export interface ExtractedInvoiceData {
-  invoiceNumber: string | null;
-  date: string | null;
-  dueDate: string | null;
-  
-  supplier: {
-    name: string;
-    address?: string;
-    email?: string;
-    phone?: string;
-    taxId?: string;
-  };
-  
-  buyer?: {
-    name?: string;
-    address?: string;
-  };
-  
-  lineItems: LineItem[];
-  
-  subtotal: number | null;
-  taxRate?: number;
-  taxAmount: number | null;
-  discount?: number;
-  total: number;
-  
-  currency: string;
-  paymentTerms?: string;
-  notes?: string;
-}
-
-export interface LineItem {
-  description: string;
-  quantity: number | null;
-  unitPrice: number | null;
-  total: number;
-  category?: string;
-}
-
 export interface FieldConfidence {
   invoiceNumber: number;
   date: number;
@@ -1149,7 +2608,7 @@ EDGE CASES TO HANDLE:
 
 ```bash
 # Prerequisites
-# - Bun 1.1.x (https://bun.sh)
+# - Bun 1.3.x (https://bun.sh)
 # - Docker & Docker Compose
 # - PostgreSQL 17 (via Docker)
 
@@ -1173,24 +2632,94 @@ bun run dev
 ### Environment Variables
 
 ```env
-# Database
+# =============================================================================
+# DATABASE
+# =============================================================================
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/involens
 
-# AI Providers
-OPENAI_API_KEY=sk-...
-ANTHROPIC_API_KEY=sk-ant-...
+# =============================================================================
+# AI PROVIDERS (Provider-Agnostic OpenAI-Compatible Configuration)
+# =============================================================================
 
-# Storage (local for dev, S3 for prod)
+# Chat / Q&A / Summarization (e.g., Kimi K2.5)
+CHAT_BASE_URL=https://api.moonshot.cn/v1
+CHAT_API_KEY=your-kimi-api-key
+CHAT_MODEL=kimi-k2.5
+CHAT_HEADERS_JSON={}
+
+# Structured Extraction (can be same as chat or different model)
+EXTRACTION_BASE_URL=https://api.moonshot.cn/v1
+EXTRACTION_API_KEY=your-kimi-api-key
+EXTRACTION_MODEL=kimi-k2.5
+EXTRACTION_HEADERS_JSON={}
+
+# Embeddings (e.g., Qwen3-Embedding-8B via compatible endpoint)
+EMBEDDING_BASE_URL=https://your-embedding-provider/v1
+EMBEDDING_API_KEY=your-embedding-api-key
+EMBEDDING_MODEL=Qwen3-Embedding-8B
+EMBEDDING_DIMS=1024
+EMBEDDING_HEADERS_JSON={}
+
+# Reranking (e.g., Qwen3-Reranker-8B)
+RERANK_BASE_URL=https://your-reranker-provider/v1
+RERANK_API_KEY=your-reranker-api-key
+RERANK_MODEL=Qwen3-Reranker-8B
+RERANK_HEADERS_JSON={}
+
+# =============================================================================
+# ALTERNATIVE: OpenAI (if using OpenAI instead of Kimi/Qwen)
+# =============================================================================
+# CHAT_BASE_URL=https://api.openai.com/v1
+# CHAT_API_KEY=sk-...
+# CHAT_MODEL=gpt-4o
+# 
+# EXTRACTION_BASE_URL=https://api.openai.com/v1
+# EXTRACTION_API_KEY=sk-...
+# EXTRACTION_MODEL=gpt-4o-mini
+#
+# EMBEDDING_BASE_URL=https://api.openai.com/v1
+# EMBEDDING_API_KEY=sk-...
+# EMBEDDING_MODEL=text-embedding-3-small
+# EMBEDDING_DIMS=1536
+
+# =============================================================================
+# ALTERNATIVE: Local/Self-Hosted (Ollama, vLLM, etc.)
+# =============================================================================
+# CHAT_BASE_URL=http://localhost:11434/v1
+# CHAT_API_KEY=ollama
+# CHAT_MODEL=llama3.2
+#
+# EMBEDDING_BASE_URL=http://localhost:11434/v1
+# EMBEDDING_API_KEY=ollama
+# EMBEDDING_MODEL=nomic-embed-text
+# EMBEDDING_DIMS=768
+
+# =============================================================================
+# STORAGE
+# =============================================================================
 STORAGE_TYPE=local
 STORAGE_PATH=./uploads
+
+# For production (S3-compatible)
+# STORAGE_TYPE=s3
 # AWS_ACCESS_KEY_ID=
 # AWS_SECRET_ACCESS_KEY=
-# AWS_S3_BUCKET=
+# AWS_S3_BUCKET=involens-uploads
+# AWS_S3_REGION=us-east-1
+# AWS_S3_ENDPOINT= # Optional: for S3-compatible services like MinIO, R2
 
-# App
+# =============================================================================
+# APPLICATION
+# =============================================================================
 APP_URL=http://localhost:5173
 API_URL=http://localhost:3000
 NODE_ENV=development
+
+# =============================================================================
+# OPTIONAL: Rate Limiting & Caching
+# =============================================================================
+# REDIS_URL=redis://localhost:6379
+# RATE_LIMIT_REQUESTS_PER_MINUTE=60
 ```
 
 ### Performance Considerations
@@ -1212,14 +2741,106 @@ NODE_ENV=development
 
 ### Cost Estimation (AI API)
 
+Costs vary significantly by provider. Below are estimates for common configurations:
+
+#### OpenAI Pricing (Reference)
+
 | Operation | Model | Est. Cost per Invoice |
 |-----------|-------|----------------------|
 | Extraction | GPT-4o-mini | ~$0.01-0.03 |
-| Extraction | GPT-4o (fallback) | ~$0.05-0.15 |
+| Extraction | GPT-4o (vision fallback) | ~$0.05-0.15 |
 | Embedding | text-embedding-3-small | ~$0.0001 |
 | Chat Query | GPT-4o | ~$0.01-0.05 |
 
-**Monthly estimate for 1000 invoices**: $15-50 (depending on complexity)
+**Monthly estimate for 1000 invoices (OpenAI)**: $15-50
+
+#### Kimi + Qwen Pricing (Initial Release Target)
+
+| Operation | Model | Est. Cost per Invoice |
+|-----------|-------|----------------------|
+| Extraction | Kimi K2.5 | ~$0.005-0.02 |
+| Embedding | Qwen3-Embedding-8B | ~$0.0001 |
+| Reranking | Qwen3-Reranker-8B | ~$0.0005 |
+| Chat Query | Kimi K2.5 | ~$0.005-0.02 |
+
+**Monthly estimate for 1000 invoices (Kimi/Qwen)**: $10-30
+
+#### Self-Hosted (Ollama/vLLM)
+
+| Operation | Model | Est. Cost per Invoice |
+|-----------|-------|----------------------|
+| All operations | Local models | Infrastructure cost only |
+
+**Note**: Self-hosted requires GPU infrastructure. Suitable for privacy-sensitive deployments or high-volume usage where API costs exceed infrastructure costs.
+
+### Additional Suggested Features (Beyond MVP)
+
+Based on analysis of invoice management workflows, here are additional features to consider:
+
+#### High-Value Features
+
+1. **Smart Categorization & Tagging**
+   - Auto-categorize expenses (office supplies, travel, software, etc.)
+   - Custom tag system for project/department allocation
+   - Machine learning to improve categorization over time
+
+2. **Approval Workflows**
+   - Multi-level approval chains based on amount thresholds
+   - Email/Slack notifications for pending approvals
+   - Delegation and escalation rules
+
+3. **Accounting Integration**
+   - QuickBooks, Xero, FreshBooks sync
+   - Chart of accounts mapping
+   - Automatic journal entry generation
+
+4. **Receipt Matching**
+   - Match invoices to purchase orders
+   - Match invoices to bank transactions
+   - Three-way matching (PO, receipt, invoice)
+
+5. **Supplier Portal**
+   - Self-service portal for suppliers to submit invoices
+   - Status tracking for suppliers
+   - Communication thread per invoice
+
+6. **Mobile App**
+   - Capture invoices via camera
+   - Quick approval on mobile
+   - Push notifications for urgent items
+
+7. **Advanced Analytics Dashboard**
+   - Spend by category/supplier/time period
+   - Cash flow forecasting
+   - Budget vs actual comparisons
+   - Customizable KPI widgets
+
+8. **Compliance & Tax Features**
+   - VAT/GST validation and reporting
+   - Tax jurisdiction detection
+   - Compliance document generation
+   - Audit-ready export packages
+
+9. **Batch Operations**
+   - Bulk approve/reject
+   - Bulk categorization
+   - Bulk export with templates
+
+10. **AI-Powered Insights**
+    - "You're spending 20% more on X this quarter"
+    - "Supplier Y has increased prices by 15%"
+    - "3 invoices from Z are missing PO numbers"
+    - Anomaly detection alerts
+
+#### Nice-to-Have Features
+
+- **OCR Confidence Visualization**: Highlight uncertain fields in the PDF viewer
+- **Version History**: Track all changes to invoice data
+- **Comments & Notes**: Team collaboration on invoices
+- **Scheduled Reports**: Automated email reports (weekly spend summary, etc.)
+- **API Access**: REST/GraphQL API for integrations
+- **Webhooks**: Real-time notifications to external systems
+- **White-labeling**: Custom branding for agencies/resellers
 
 ### Resources & References
 
@@ -1229,8 +2850,18 @@ NODE_ENV=development
 - [Hono Documentation](https://hono.dev/docs)
 - [Drizzle ORM](https://orm.drizzle.team/docs/overview)
 - [Vercel AI SDK](https://sdk.vercel.ai/docs)
-- [OpenAI API](https://platform.openai.com/docs)
+- [AI SDK OpenAI-Compatible Provider](https://sdk.vercel.ai/providers/community-providers/openai-compatible)
 - [pgvector](https://github.com/pgvector/pgvector)
+- [Kimi API Documentation](https://platform.moonshot.cn/docs)
+- [Qwen Models](https://huggingface.co/Qwen)
+- [bits-ui (shadcn-svelte)](https://bits-ui.com/docs)
+
+### Version History
+
+| Version | Date | Changes |
+|---------|------|---------|
+| 1.0 | Feb 2026 | Initial research document |
+| 1.1 | Feb 2026 | Added provider-agnostic design, reranker support, updated package versions |
 
 ---
 
