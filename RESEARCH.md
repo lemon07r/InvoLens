@@ -7,14 +7,28 @@
 
 ## Executive Summary
 
-InvoLens is an AI-powered invoice management tool designed to help businesses efficiently process, analyze, and manage invoices from various suppliers. The tool leverages AI for intelligent data extraction, summarization, and conversational querying.
+InvoLens is an AI-powered invoice management tool for ingesting invoices (PDF/email), extracting structured fields + line items, and enabling search/chat with citations.
 
 ### Core Value Proposition
 
-- **Unified Invoice Processing**: Handle invoices from any supplier regardless of format
-- **AI-Powered Intelligence**: Extract data, detect issues, identify trends automatically
-- **Conversational Interface**: Natural language queries about invoice data
-- **Export Flexibility**: CSV export for integration with existing accounting systems
+- **Unified invoice ingestion** (PDF + email attachments)
+- **Structured extraction** (fields + line items) with validation and traceability
+- **Search + chat** over invoices with citations
+- **CSV export** for downstream accounting workflows
+
+### Explicit Non-Goals (MVP)
+
+- Full accounting system replacement (no GL/journal posting in MVP)
+- Perfect table reconstruction from PDFs (opt for AI-structured extraction)
+- Full email ingestion for every provider (start with IMAP + Gmail; add Outlook after)
+- Human-in-the-loop approval workflows (post-MVP)
+
+### Guiding Constraints
+
+- **Correctness over cleverness**: always keep raw extracted text + citations for traceability.
+- **Provider-agnostic AI**: no hard dependency on a single model vendor.
+- **Low operational overhead**: single DB (Postgres) + optional microservice only where strictly necessary.
+- **Security first**: invoices are sensitive; enforce encryption, least privilege, and auditability from day 1.
 
 ---
 
@@ -22,55 +36,43 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 
 ### Runtime: Bun (Primary)
 
-**Bun 1.3.x** is the preferred runtime for all TypeScript code:
-
-| Feature | Bun Advantage |
-|---------|---------------|
-| **Speed** | 4x faster startup, 3x faster npm install |
-| **TypeScript** | Native support, no transpilation needed |
-| **Package Manager** | Built-in, fastest available |
-| **Test Runner** | Built-in with Jest compatibility |
-| **SQLite** | Built-in driver |
-| **Node.js Compat** | Excellent - drop-in replacement for most packages |
+**Bun 1.3.x** is the preferred runtime for all TypeScript code.
 
 **Fallback order**: Bun → Node.js (only when Bun doesn't work)
 
+**Pragmatic note (risk management):**
+- Keep the codebase **runtime-portable** (avoid Bun-only APIs in core libraries) so you can run CI or specific tooling under Node when necessary.
+- Pin Bun version in CI and dev (`.tool-versions`/`mise`/`asdf`) to reduce “works on my machine” drift.
+
 ### Frontend: SvelteKit
 
-| Package | Version |
-|---------|---------|
-| SvelteKit | 2.50.x |
-| Svelte | 5.49.x |
-| Tailwind CSS | 4.1.x |
-| bits-ui | 2.15.x |
-| Vite | 7.3.x |
+Primary UI framework and app shell.
 
-**Why SvelteKit?**
-- Compiles to vanilla JS with no virtual DOM overhead
-- Significantly smaller bundles than React/Vue
-- Built-in SSR/SSG, file-based routing
-- Svelte 5 runes ($state, $derived, $effect) for reactivity
+**Adapter recommendation (deployment-dependent):**
+- If you plan to deploy on a Node server/container: `@sveltejs/adapter-node`
+- If you plan to deploy to Vercel/Netlify: use the platform adapter
+- Avoid switching adapters late—routing/auth/session behavior differs subtly across runtimes.
 
 ### Backend: Hono + TypeScript
 
-| Package | Version |
-|---------|---------|
-| Hono | 4.11.x |
-| @hono/zod-validator | 0.7.x |
-| Kysely | 0.28.x |
-| postgres (postgres.js) | 3.4.x |
-| Zod | 4.3.x |
+API layer with request validation and type-safe DB access.
 
-**Why Hono?**
-- Ultrafast, works great with Bun
-- Lightweight, Web Standards based
-- Excellent middleware ecosystem
+**Add-ons recommended for production:**
+- `@hono/node-server` (if you need Node fallback)
+- Request ID + structured logging middleware
+- Rate limiting (per IP + per API key where applicable)
+- Centralized error handling with safe error shapes (no leaking PII)
 
 ### Database: PostgreSQL + pgvector
 
 - **PostgreSQL 17** with pgvector extension
 - **Kysely** for type-safe SQL queries
 - **postgres.js** as the driver
+
+**Operational recommendations:**
+- Use `NUMERIC(12,2)` for money (avoid `REAL`/float rounding).
+- Prefer `DATE` for invoice dates/due dates unless you truly need timezone-aware timestamps.
+- Enforce multi-tenant isolation with `workspace_id` + composite indexes and (optionally) RLS.
 
 ### PDF Extraction: Two-Tier Architecture
 
@@ -84,14 +86,17 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 - Python service with pdfplumber for rendering to images
 - Send images to vision-capable AI model
 
+**Optional OCR enhancement (recommended when scans are frequent):**
+- Add OCR as an intermediate step before vision LLM extraction.
+  - Managed: AWS Textract / Google Document AI (best quality, higher cost)
+  - Self-hosted: Tesseract (lowest cost, lower quality)
+- Rationale: OCR reduces token cost and improves deterministic extraction for noisy scans.
+
 **Key Finding**: Table extraction is unreliable across ALL tools. Send raw text to AI for structured extraction instead.
 
 ### AI Integration: Provider-Agnostic
 
-| Package | Version |
-|---------|---------|
-| ai (Vercel AI SDK) | 6.x |
-| @ai-sdk/openai-compatible | 2.x |
+Use an OpenAI-compatible client layer (Vercel AI SDK + OpenAI-compatible adapter) to keep model providers swappable.
 
 **Initial Target Models:**
 - **Chat/Extraction**: Kimi K2.5 (OpenAI-compatible)
@@ -99,6 +104,13 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 - **Reranking**: Qwen3-Reranker-8B
 
 Four separate configurable endpoints allow swapping any provider.
+
+**AI correctness strategy (highly recommended):**
+- Persist:
+  - raw extracted text (per page)
+  - the exact prompt + model + temperature + response JSON
+  - validation issues + reconciliation results
+- This enables reprocessing, audits, and model/provider upgrades without data loss.
 
 ### Email Integration: TypeScript (No Go Needed)
 
@@ -109,31 +121,9 @@ Four separate configurable endpoints allow swapping any provider.
 | @googleapis/gmail | 16.1.1 | Gmail API (1MB vs 199MB for full googleapis) |
 | @microsoft/microsoft-graph-client | 3.0.7 | Outlook API |
 
-**Why This Stack is Optimal for Bun:**
-
-1. **imapflow** - Best-in-class IMAP client
-   - Active maintenance (updated Jan 2026)
-   - Memory-efficient chunked downloads (`chunkSize` default 64KB, `maxBytes` limit)
-   - Custom logger support (disable pino for lower memory)
-   - `fetchOne()` method as workaround for Bun async iterator edge cases
-   - Connection pooling and IDLE support
-
-2. **postal-mime** - Officially recommended by nodemailer maintainers
-   - Zero dependencies (smallest attack surface, no supply chain risk)
-   - ReadableStream support for memory-efficient large email parsing
-   - Built-in security: `maxNestingDepth` (256), `maxHeadersSize` (2MB)
-   - Works in Node.js, Bun, browsers, Cloudflare Workers
-   - Full TypeScript support
-
-3. **@googleapis/gmail** - Lightweight Gmail integration
-   - Only 1MB unpacked (vs 199MB for full `googleapis` package)
-   - OAuth2 handling built-in
-   - Official Google SDK
-
-**Bun Compatibility Notes:**
-- mailparser slowness issue fixed in Bun 1.2.8+ (PR #18889)
-- Bun 1.3.x fully compatible with imapflow and postal-mime
-- For async iterator edge cases, use `search()` + `fetchOne()` loop pattern
+**Implementation notes:**
+- Prefer streaming/size limits for attachments; avoid loading full mailboxes into memory.
+- If async-iterator quirks appear under Bun, fall back to a `search()` + `fetchOne()` loop.
 
 **Memory Optimization Strategies:**
 1. Process emails one at a time, not batch loading
@@ -170,6 +160,19 @@ Four separate configurable endpoints allow swapping any provider.
 │  Python +        │ │  Chat │ Extract │ Embed    │ │                  │
 │  pdfplumber      │ │  Reranker                  │ │   Kysely ORM     │
 └──────────────────┘ └────────────────────────────┘ └──────────────────┘
+
+### Background Jobs (Recommended)
+
+Some work should not run in the request/response path:
+- PDF extraction (large files)
+- Vision/OCR fallback
+- Embedding generation + chunking
+- Email fetching and attachment streaming
+
+**Best fit with Postgres:**
+- `graphile-worker` or `pg-boss` (simple, reliable, leverages Postgres)
+
+This keeps ops simple (no Redis required for MVP) while still enabling retries and backoff.
 ```
 
 ---
@@ -181,12 +184,21 @@ Four separate configurable endpoints allow swapping any provider.
 - Progress indicators, file validation
 - Two-tier extraction (unpdf → vision fallback)
 
+**Upload constraints (recommended defaults):**
+- Max file size (e.g., 20–50MB)
+- Allowed types: `application/pdf`
+- Virus scanning hook (post-MVP) or at least MIME sniffing + PDF header check
+
 ### 2. AI-Powered Data Extraction
 - Invoice number, dates, supplier details
 - Line items with quantity, unit price, total
 - Subtotal, tax, total, currency
 - Math reconciliation validation
 - Confidence scoring per field
+
+**Human review loop (MVP-lite):**
+- Allow editing extracted fields before finalizing/export.
+- Track corrections to improve prompts and detect systematic model errors.
 
 ### 3. CSV Export
 - Configurable field selection
@@ -202,6 +214,10 @@ Four separate configurable endpoints allow swapping any provider.
 - Natural language queries
 - Vector search + reranking pipeline
 - Citations to source invoices
+
+**Guardrails:**
+- “No-citation, no-claim” rule for invoice-specific numbers/dates/IDs.
+- When context is insufficient, the assistant must say so.
 
 ### 6. Issue Detection
 - Duplicate invoice detection
@@ -244,6 +260,10 @@ Storage (PostgreSQL + pgvector)
      │    Available for Chat/Search (RAG + Reranking)
      │
      └──▶ Available for Export/Analytics
+
+**Recommended storage model:**
+- Store PDF binaries in object storage (S3-compatible) for scale; keep `storage_path` as a URL/key.
+- Store extracted text in Postgres (for search/citations) and/or in object storage for large payloads.
 ```
 
 ---
@@ -275,6 +295,9 @@ CREATE TABLE documents (
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
+-- Prevent duplicate storage of identical documents per workspace
+CREATE UNIQUE INDEX documents_workspace_sha256_uidx ON documents (workspace_id, sha256);
+
 CREATE TABLE invoices (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   workspace_id UUID NOT NULL,
@@ -282,10 +305,11 @@ CREATE TABLE invoices (
   document_id UUID NOT NULL REFERENCES documents(id),
   status TEXT NOT NULL DEFAULT 'uploaded',
   extracted_data JSONB,
+  -- Avoid float rounding for confidence? REAL is OK, but NUMERIC is also acceptable.
   confidence REAL,
   summary TEXT,
-  invoice_date TIMESTAMPTZ,
-  due_date TIMESTAMPTZ,
+  invoice_date DATE,
+  due_date DATE,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -302,6 +326,8 @@ CREATE TABLE invoice_embeddings (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   chunk_id UUID NOT NULL REFERENCES invoice_chunks(id),
   embedding_model TEXT NOT NULL,
+  -- IMPORTANT: vector dimensions MUST match the configured embedding model.
+  -- If you may switch models/dims, consider a separate table per dimension or enforce a single standard.
   embedding vector(4096) NOT NULL,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
@@ -310,6 +336,16 @@ CREATE TABLE invoice_embeddings (
 CREATE INDEX invoice_embeddings_hnsw ON invoice_embeddings 
   USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 128);
 CREATE INDEX invoices_workspace_date_idx ON invoices (workspace_id, invoice_date);
+
+-- Multi-tenant performance helpers
+CREATE INDEX invoice_chunks_invoice_id_idx ON invoice_chunks (invoice_id);
+CREATE INDEX suppliers_workspace_norm_idx ON suppliers (workspace_id, normalized_name);
+
+-- Optional: prevent duplicate invoices per supplier when invoice number exists
+-- (allow NULLs, so this won't block missing invoice numbers)
+CREATE UNIQUE INDEX invoices_workspace_supplier_invoice_number_uidx
+  ON invoices (workspace_id, supplier_id, (extracted_data->>'invoiceNumber'))
+  WHERE (extracted_data->>'invoiceNumber') IS NOT NULL;
 ```
 
 ---
@@ -335,6 +371,12 @@ EMBEDDING_BASE_URL=https://your-provider/v1
 EMBEDDING_API_KEY=your-key
 EMBEDDING_MODEL=Qwen3-Embedding-8B
 EMBEDDING_DIMS=4096
+
+# Optional background jobs
+# JOBS_ENABLED=true
+
+# Optional PDF vision service
+PDF_VISION_URL=http://localhost:3001
 
 # Reranking (Qwen3-Reranker-8B)
 RERANK_BASE_URL=https://your-provider/v1
@@ -421,12 +463,24 @@ involens/
 2. **Table extraction is unreliable** - Don't try to extract tables programmatically; send raw text to AI
 3. **Vision fallback only for scanned PDFs** - Check if text length < 50 chars
 
+**Scanned detection improvement (recommended):**
+- Use a small heuristic bundle:
+  - `text.length`
+  - fraction of whitespace vs letters
+  - count of printable characters
+  - presence of common invoice tokens
+- Some PDFs contain very short but valid text; avoid false positives.
+
 ### RAG Pipeline
 
 1. **Query understanding** - Extract filters (supplier, date range, invoice number)
 2. **Vector search** - Top 50 candidates from pgvector
 3. **Rerank** - Use Qwen3-Reranker to get top 8-12
 4. **Answer with citations** - Require citations for any invoice-specific claims
+
+**PII safety:**
+- Avoid returning full addresses/bank details unless explicitly asked and permitted by role.
+- Add server-side redaction helpers for logs and error payloads.
 
 ### Chunking Strategy
 
@@ -470,6 +524,18 @@ POST   /api/email/fetch         # Fetch invoices from email
 GET    /api/email/status        # Get fetch job status
 ```
 
+### Auth & Multi-Tenancy (Recommended)
+
+This spec assumes `workspace_id` everywhere. Pick one approach early:
+
+- **Simplest (MVP):** email/password + session cookies (server-side sessions in Postgres)
+- **SaaS-ready:** OAuth (Google/Microsoft) + magic links
+- **B2B-ready:** SSO/SAML (post-MVP)
+
+Regardless of auth choice:
+- enforce `workspace_id` on every query
+- store `created_by` and `updated_by` for auditability
+
 ---
 
 ## Post-MVP Features
@@ -488,13 +554,33 @@ GET    /api/email/status        # Get fetch job status
 
 ---
 
-## Cost Estimation (per 1000 invoices/month)
+## Delivery Plan (Recommended)
 
-| Provider | Estimated Cost |
-|----------|---------------|
-| Kimi + Qwen | $10-30 |
-| OpenAI | $15-50 |
-| Self-hosted | Infrastructure only |
+### Phase 0 — Foundations (1–2 days)
+- Monorepo wiring, env management, basic CI
+- Postgres + migrations
+- File storage abstraction (local + S3-compatible)
+
+### Phase 1 — Ingestion + Extraction (3–7 days)
+- Upload PDFs → store document
+- `unpdf` extraction + quality scoring
+- AI structured extraction + Zod validation + reconciliation
+- Basic UI to review/edit extracted fields
+
+### Phase 2 — Search + Chat (3–7 days)
+- Chunking + embeddings (async jobs)
+- pgvector retrieval + reranking
+- Chat UI with citations
+
+### Phase 3 — Email Import (3–7 days)
+- IMAP ingestion + attachment streaming
+- Gmail integration (OAuth)
+- Deduplication by SHA256 + invoice number
+
+### Phase 4 — Hardening (ongoing)
+- Observability (Sentry + structured logs)
+- Rate limiting + abuse protection
+- Performance tuning + backfills
 
 ---
 
@@ -1114,58 +1200,12 @@ volumes:
 
 ### Package Dependencies
 
-#### Frontend (apps/web/package.json)
+Keep dependencies minimal; prefer adding packages only when a concrete feature requires them.
 
-```json
-{
-  "dependencies": {
-    "@sveltejs/kit": "^2.50.0",
-    "svelte": "^5.49.0",
-    "bits-ui": "^2.15.0",
-    "tailwind-variants": "^0.3.0",
-    "clsx": "^2.1.0",
-    "tailwind-merge": "^3.0.0",
-    "lucide-svelte": "^0.563.0"
-  },
-  "devDependencies": {
-    "@sveltejs/adapter-auto": "^6.0.0",
-    "@sveltejs/vite-plugin-svelte": "^5.0.0",
-    "tailwindcss": "^4.1.0",
-    "@tailwindcss/vite": "^4.1.0",
-    "typescript": "^5.8.0",
-    "vite": "^7.3.0"
-  }
-}
-```
-
-#### Backend (apps/api/package.json)
-
-```json
-{
-  "dependencies": {
-    "hono": "^4.11.0",
-    "@hono/zod-validator": "^0.7.0",
-    "kysely": "^0.28.0",
-    "postgres": "^3.4.0",
-    "ai": "^6.0.0",
-    "@ai-sdk/openai-compatible": "^2.0.0",
-    "zod": "^4.3.0",
-    "unpdf": "^1.4.0",
-    "pdfjs-dist": "^5.4.0",
-    "nanoid": "^5.1.0",
-    "date-fns": "^4.1.0",
-    "imapflow": "^1.2.8",
-    "postal-mime": "^2.7.3",
-    "@googleapis/gmail": "^16.1.1",
-    "@microsoft/microsoft-graph-client": "^3.0.7"
-  },
-  "devDependencies": {
-    "kysely-codegen": "^0.18.0",
-    "@types/bun": "^1.3.0",
-    "typescript": "^5.8.0"
-  }
-}
-```
+Suggested core deps (names only):
+- Frontend: `@sveltejs/kit`, `svelte`, `tailwindcss`, `bits-ui`
+- Backend: `hono`, `@hono/zod-validator`, `kysely`, `postgres`, `zod`, `unpdf`, `pdfjs-dist`, `ai`, `@ai-sdk/openai-compatible`
+- Email: `imapflow`, `postal-mime`, `@googleapis/gmail`, `@microsoft/microsoft-graph-client`
 
 ### Email Integration (Bun-Optimized)
 
