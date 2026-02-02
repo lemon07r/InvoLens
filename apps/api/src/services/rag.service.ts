@@ -121,20 +121,33 @@ interface ChatResponse {
   sources: RetrievedChunk[];
 }
 
+// Timeout wrapper for async operations
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, operation: string): Promise<T> {
+  const timeout = new Promise<never>((_, reject) => {
+    setTimeout(() => reject(new Error(`${operation} timed out after ${timeoutMs}ms`)), timeoutMs);
+  });
+  return Promise.race([promise, timeout]);
+}
+
 export async function chatWithInvoices(
   userMessage: string,
   history: { role: 'user' | 'assistant'; content: string }[] = [],
   workspaceId: string = DEFAULT_WORKSPACE_ID
 ): Promise<ChatResponse> {
   const aiServices = createAIServices();
+  const CHAT_TIMEOUT_MS = parseInt(process.env.CHAT_TIMEOUT_MS || '45000'); // 45s default
 
-  // Retrieve relevant chunks
-  const chunks = await retrieveWithReranking(aiServices, {
-    query: userMessage,
-    workspaceId,
-    topK: 10,
-    candidatePool: 50,
-  });
+  // Retrieve relevant chunks (with timeout)
+  const chunks = await withTimeout(
+    retrieveWithReranking(aiServices, {
+      query: userMessage,
+      workspaceId,
+      topK: 10,
+      candidatePool: 50,
+    }),
+    15000,
+    'Retrieval'
+  );
 
   // Build context from chunks
   const context = chunks
@@ -151,7 +164,12 @@ export async function chatWithInvoices(
     { role: 'user', content: createChatContextPrompt(context, userMessage) },
   ];
 
-  const result = await aiServices.chat.chat(messages);
+  // Chat with timeout
+  const result = await withTimeout(
+    aiServices.chat.chat(messages),
+    CHAT_TIMEOUT_MS,
+    'AI chat'
+  );
 
   return {
     response: result.text,
