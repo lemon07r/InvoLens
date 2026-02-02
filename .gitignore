@@ -117,3 +117,6 @@ Desktop.ini
 *.tmp
 *.temp
 .cache/
+
+# Background process logs
+.background_output_*.txt

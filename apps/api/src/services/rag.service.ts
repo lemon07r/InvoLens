@@ -41,9 +41,14 @@ export async function retrieveWithReranking(
   } = options;
 
   // Step 1: Generate query embedding
+  console.log('[RAG] Step 1: Generating query embedding...');
+  const embStart = Date.now();
   const queryEmbedding = await aiServices.embedding.embedText(query);
+  console.log(`[RAG] Embedding done in ${Date.now() - embStart}ms`);
 
   // Step 2: Vector search for candidates
+  console.log('[RAG] Step 2: Vector search...');
+  const searchStart = Date.now();
   let baseQuery = db
     .selectFrom('invoice_chunks')
     .innerJoin('invoice_embeddings', 'invoice_embeddings.chunk_id', 'invoice_chunks.id')
@@ -77,11 +82,15 @@ export async function retrieveWithReranking(
     .limit(candidatePool)
     .execute();
 
+  console.log(`[RAG] Vector search done in ${Date.now() - searchStart}ms, found ${candidates.length} candidates`);
+
   if (candidates.length === 0) {
     return [];
   }
 
   // Step 3: Rerank with Qwen3-Reranker-8B
+  console.log('[RAG] Step 3: Reranking...');
+  const rerankStart = Date.now();
   try {
     const reranked = await aiServices.reranker.rerank(
       query,
@@ -137,7 +146,8 @@ export async function chatWithInvoices(
   const aiServices = createAIServices();
   const CHAT_TIMEOUT_MS = parseInt(process.env.CHAT_TIMEOUT_MS || '45000'); // 45s default
 
-  // Retrieve relevant chunks (with timeout)
+  // Retrieve relevant chunks (with timeout - embedding API can be slow)
+  const RETRIEVAL_TIMEOUT_MS = parseInt(process.env.RETRIEVAL_TIMEOUT_MS || '30000'); // 30s default
   const chunks = await withTimeout(
     retrieveWithReranking(aiServices, {
       query: userMessage,
@@ -145,7 +155,7 @@ export async function chatWithInvoices(
       topK: 10,
       candidatePool: 50,
     }),
-    15000,
+    RETRIEVAL_TIMEOUT_MS,
     'Retrieval'
   );
 
