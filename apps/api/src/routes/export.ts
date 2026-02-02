@@ -3,6 +3,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { db } from '../db';
 import { sql } from 'kysely';
+import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
 
 const exportRoute = new Hono();
 
@@ -37,7 +38,7 @@ exportRoute.post('/', zValidator('json', exportSchema), async (c) => {
       .selectFrom('invoices')
       .innerJoin('documents', 'documents.id', 'invoices.document_id')
       .leftJoin('suppliers', 'suppliers.id', 'invoices.supplier_id')
-      .where('invoices.workspace_id', '=', '00000000-0000-0000-0000-000000000000')
+      .where('invoices.workspace_id', '=', DEFAULT_WORKSPACE_ID)
       .where('invoices.status', '!=', 'archived');
 
     if (dateFrom) {

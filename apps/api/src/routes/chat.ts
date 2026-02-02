@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { chatWithInvoices, saveChatMessage, getChatHistory, clearChatHistory } from '../services/rag.service';
+import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
 
 const chat = new Hono();
 
@@ -21,7 +22,7 @@ chat.post('/', zValidator('json', chatSchema), async (c) => {
     
     // Save user message
     await saveChatMessage(
-      '00000000-0000-0000-0000-000000000000',
+      DEFAULT_WORKSPACE_ID,
       'user',
       message
     );
@@ -31,7 +32,7 @@ chat.post('/', zValidator('json', chatSchema), async (c) => {
     
     // Save assistant response
     await saveChatMessage(
-      '00000000-0000-0000-0000-000000000000',
+      DEFAULT_WORKSPACE_ID,
       'assistant',
       result.response,
       result.sources

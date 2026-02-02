@@ -400,7 +400,17 @@ export async function reprocessInvoice(invoiceId: string, workspaceId: string = 
   // Get file from storage
   const buffer = await getFile(invoice.storage_path);
 
-  // Delete existing chunks
+  // Delete existing embeddings first (they reference chunks via FK)
+  await db
+    .deleteFrom('invoice_embeddings')
+    .where('chunk_id', 'in', 
+      db.selectFrom('invoice_chunks')
+        .where('invoice_id', '=', invoiceId)
+        .select('id')
+    )
+    .execute();
+
+  // Then delete chunks
   await db.deleteFrom('invoice_chunks').where('invoice_id', '=', invoiceId).execute();
 
   // Re-extract

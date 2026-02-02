@@ -45,15 +45,20 @@ export function createAIServices(): AIServices {
   });
 
   // Extraction can use same or different endpoint
+  // Reuse chat client when configs are identical to avoid duplicate HTTP clients
   const extractionBaseURL = process.env.EXTRACTION_BASE_URL || chatBaseURL;
   const extractionApiKey = process.env.EXTRACTION_API_KEY || chatApiKey;
   const extractionModel = process.env.EXTRACTION_MODEL || chatModel;
 
-  const extraction = createChatClient({
-    baseURL: extractionBaseURL,
-    apiKey: extractionApiKey,
-    model: extractionModel,
-  });
+  const extraction = (extractionBaseURL === chatBaseURL && 
+                      extractionApiKey === chatApiKey && 
+                      extractionModel === chatModel)
+    ? chat
+    : createChatClient({
+        baseURL: extractionBaseURL,
+        apiKey: extractionApiKey,
+        model: extractionModel,
+      });
 
   // Embeddings - Qwen3-Embedding-8B via Nebius
   const embeddingBaseURL = process.env.EMBEDDING_BASE_URL || 'https://api.tokenfactory.nebius.com/v1';
