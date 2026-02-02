@@ -13,8 +13,10 @@ This version includes significant improvements based on additional research and 
 ### JavaScript Runtime Preference (NEW in v1.2)
 - **Bun** is the preferred runtime wherever possible (fastest, best DX)
 - **Deno** as fallback when Bun compatibility issues arise
-- **Node.js should be avoided** unless absolutely necessary (legacy dependency requirements)
-- This applies to: SvelteKit frontend, Hono backend, scripts, and tooling
+- **Node.js should be minimized** unless absolutely necessary (deployment platform constraints or legacy/native dependency requirements)
+- Applies to: SvelteKit frontend, Hono backend, scripts, and tooling
+
+**Important nuance (deployment reality):** some hosting providers and adapters assume `Node.js` for SSR. If you want “Bun-first” locally but still deploy reliably, treat the runtime as an *implementation detail* behind standard `fetch`/Web APIs and keep a small compatibility surface so you can run on `Bun`, `Deno`, or `Node.js` depending on target.
 
 ### PDF Quality Priority for MVP (NEW in v1.2)
 - **PDF extraction quality is now critical for MVP**, not post-MVP
@@ -29,7 +31,9 @@ This version includes significant improvements based on additional research and 
 - **Fully provider-agnostic AI layer** using `@ai-sdk/openai-compatible` (v2.x)
 - Four separate configurable endpoints: Chat, Extraction, Embedding, Reranker
 - Initial release targets: **Kimi K2.5** (chat/extraction), **Qwen3-Embedding-8B**, **Qwen3-Reranker-8B**
-- Easy swap to OpenAI, Anthropic, Ollama, vLLM, or any OpenAI-compatible provider
+- Easy swap to **any OpenAI-compatible provider** (OpenAI, Kimi, vLLM, Ollama, etc.).
+
+**Note:** Anthropic is not natively OpenAI-compatible; to support it you’ll either use the Anthropic provider in the AI SDK, or run a compatibility proxy that exposes an OpenAI-style API.
 
 ### Reranker Support
 - Added **Qwen3-Reranker-8B** integration for improved RAG quality
@@ -45,7 +49,7 @@ This version includes significant improvements based on additional research and 
 | Deno (fallback) | 2.x |
 | Hono | 4.11.x |
 | Vercel AI SDK | 6.x |
-| Drizzle ORM | 0.45.x |
+| Kysely | 0.28.x |
 | Tailwind CSS | 4.1.x |
 | Vite | 7.3.x |
 | Zod | 4.3.x |
@@ -80,7 +84,7 @@ This version includes significant improvements based on additional research and 
 
 ## Table of Contents
 
-1. [Key Updates (v1.1)](#key-updates-v11)
+1. [Key Updates (v1.2)](#key-updates-v12)
 2. [Executive Summary](#executive-summary)
 3. [Tech Stack Analysis](#tech-stack-analysis)
 4. [MVP Feature Set & Architecture](#mvp-feature-set--architecture)
@@ -130,7 +134,7 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 
 | Feature | Bun | Node.js |
 | **Speed** | 4x faster startup, 3x faster npm install | Baseline |
-| **Built-in Bundler** | Yes (replaces webpack/vite for many cases) | No |
+| **Built-in Bundler** | Yes (useful for scripts and small services; SvelteKit still uses Vite) | No |
 | **TypeScript** | Native support, no transpilation needed | Requires ts-node/tsx |
 | **Package Manager** | Built-in, fastest available | npm/yarn/pnpm |
 | **Test Runner** | Built-in with Jest compatibility | Requires Jest/Vitest |
@@ -557,7 +561,9 @@ export function createAIServices() {
     baseURL: process.env.EMBEDDING_BASE_URL!,
     apiKey: process.env.EMBEDDING_API_KEY!,
     model: process.env.EMBEDDING_MODEL!,
-    dimensions: parseInt(process.env.EMBEDDING_DIMS || '1024'),
+    // Defaulting to 4096 because this project prioritizes semantic quality and
+    // Qwen3-Embedding-8B supports user-defined output dims up to 4096.
+    dimensions: parseInt(process.env.EMBEDDING_DIMS || '4096'),
     headers: JSON.parse(process.env.EMBEDDING_HEADERS_JSON || '{}'),
   });
 
@@ -744,7 +750,7 @@ class PDFProcessor:
                 "method": "text"
             }
     
-    def extract_tables(self, pdf_bytes: bytes) -> List[List[List[str]]]:
+    def extract_tables(self, pdf_bytes: bytes) -> List[Dict[str, Any]]:
         """Extract all tables from PDF (critical for invoice line items)."""
         tables = []
         with pdfplumber.open(io.BytesIO(pdf_bytes)) as pdf:
@@ -771,7 +777,9 @@ class PDFProcessor:
                 # pdfplumber uses 72 DPI by default, scale accordingly
                 img = page.to_image(resolution=dpi)
                 img_bytes = io.BytesIO()
-                img.save(img_bytes, format="PNG")
+                # `page.to_image()` returns a `PageImage` wrapper; the underlying PIL image
+                # is on `img.original`.
+                img.original.save(img_bytes, format="PNG")
                 images.append(img_bytes.getvalue())
         return images
     
@@ -912,6 +920,7 @@ image = "0.25"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
+regex = "1.11"
 tower-http = { version = "0.6", features = ["cors"] }
 ```
 
@@ -1066,19 +1075,41 @@ async fn render_pages(
 
 async fn process_pdf(
     state: axum::extract::State<Arc<AppState>>,
-    multipart: Multipart,
+    mut multipart: Multipart,
 ) -> Json<serde_json::Value> {
-    // Combines extract + conditional render
-    let extract_result = extract_text(state.clone(), multipart).await;
-    
-    let mut result = serde_json::to_value(&extract_result.0).unwrap();
-    
-    if !extract_result.0.quality.is_good {
-        // Would need to re-read multipart for images - simplified here
-        result["method"] = serde_json::Value::String("vision".to_string());
-        result["vision_reason"] = serde_json::to_value(&extract_result.0.quality.issues).unwrap();
+    // NOTE: `Multipart` is a stream; you cannot read it twice.
+    // Read the PDF bytes once, then run extraction + (optional) rendering using the same buffer.
+    let mut pdf_bytes = Vec::new();
+    while let Some(field) = multipart.next_field().await.unwrap() {
+        if field.name() == Some("file") {
+            pdf_bytes = field.bytes().await.unwrap().to_vec();
+        }
     }
-    
+
+    // 1) Extract
+    let document = state.pdfium.load_pdf_from_byte_slice(&pdf_bytes, None).unwrap();
+    let mut pages_text = Vec::new();
+    for page in document.pages().iter() {
+        let text = page.text().unwrap().all();
+        pages_text.push(text);
+    }
+    let full_text = pages_text.join("\n\n");
+    let quality = assess_quality(&full_text);
+
+    let mut result = serde_json::json!({
+        "text": full_text,
+        "pages_text": pages_text,
+        "page_count": document.pages().len(),
+        "quality": quality,
+        "method": "text"
+    });
+
+    // 2) If poor quality, mark as vision-needed (rendering can be implemented similarly to `/render`).
+    if !result["quality"]["is_good"].as_bool().unwrap_or(false) {
+        result["method"] = serde_json::Value::String("vision".to_string());
+        result["vision_reason"] = result["quality"]["issues"].clone();
+    }
+
     Json(result)
 }
 
@@ -1450,19 +1481,21 @@ export async function extractInvoiceData(
 **Recommended Setup:**
 - **Local Dev**: PostgreSQL 17 via Docker
 - **Production**: Supabase, Neon, or Railway
-- **ORM**: Drizzle ORM (type-safe, lightweight)
+- **DB layer**: `Kysely` (type-safe query builder) + `postgres` (`postgres.js`) driver
 
-#### Vector Database for Embeddings
+**Why `Kysely` here (based on the example invoices):**
+- You’ll need **hand-tuned SQL** for `pgvector` similarity, hybrid retrieval, reranking logs, and audit trails.
+- Several invoices have **multi-page** layouts (e.g., `beautysystems-invoice-reprints-2026-01-02-51p.pdf`) and very repetitive boilerplate, so retrieval queries will rely on CTEs/ranking expressions.
+- At least one invoice shows **text-extraction fragility** (`henkel-invoice-1122771278.pdf` produced a `Fields array` error in `pdftotext`), which increases the value of having a DB layer that stays close to SQL for debugging provenance and storage.
 
-| Option | Pros | Cons |
-|--------|------|------|
-| **pgvector** | Same DB, simple setup | Limited scale |
-| **Pinecone** | Managed, fast, scalable | Cost, vendor lock-in |
-| **Qdrant** | Open-source, self-hostable | Operational overhead |
-| **ChromaDB** | Simple, good for prototyping | Not production-ready |
-| **Turbopuffer** | Fast, cost-effective | Newer service |
+#### Vector Storage for Embeddings (implemented)
 
-**Recommendation**: Start with pgvector (simplicity), migrate to Qdrant/Pinecone if scale demands.
+Use **PostgreSQL + `pgvector`** for embeddings.
+
+Why this is the right fit for InvoLens:
+- Retrieval needs heavy **metadata filtering + joins** (workspace, supplier, invoice date/status) and strong auditability.
+- Keeping chunks, embeddings, and accounting data in one DB simplifies operations and makes provenance/citations easy.
+- You can still scale meaningfully by tuning `pgvector` indexes and retrieval params (candidate pool + rerank), without adding another datastore.
 
 #### Database Schema Considerations
 
@@ -1498,6 +1531,7 @@ export async function extractInvoiceData(
 
 `pgvector` requires a fixed dimension per vector column. To stay provider-agnostic:
 - **MVP recommendation**: enforce **one embedding model per workspace** (and therefore one dimension per workspace). Store `embedding_model` + `embedding_dims` in workspace config.
+- **This project choice**: default to **`4096`** dims for `Qwen3-Embedding-8B` because semantic quality is a top priority, and the model supports user-defined output dimensions up to `4096`.
 - If you ever need multiple embedding dimensions simultaneously, you’ll need either separate embedding tables per dimension or a different storage strategy.
 
 ---
@@ -1534,6 +1568,36 @@ export async function extractInvoiceData(
    - Validate math: `sum(line_items) + tax + shipping - discount ≈ total` (tolerance for rounding).
    - Validate dates, currency, and duplicates.
    - If inconsistencies exist, mark `needs_review` and optionally run a targeted second pass that only re-extracts disputed fields.
+
+##### User-facing “quality” toggles (recommended)
+
+To keep the app **simple for non-technical users** while still allowing “best possible” results when needed, expose a small set of toggles under an **Advanced** accordion (or during export).
+
+**Toggle A — Bundle PDF handling: `Split multiple invoices inside one PDF`**
+- **Default**: `ON` (recommended)
+- **ON behavior**: detect invoice boundaries in multi-invoice PDFs (reprints/bundles) and create **one `invoice_id` per detected invoice**.
+  - Better UX: users browse “invoices”, not page ranges.
+  - Better quality: extraction + reconciliation per invoice segment.
+  - Better retrieval: chunks/embeddings don’t mix different invoices.
+- **OFF behavior**: treat the PDF as a single invoice record.
+  - Simpler ingestion in edge cases where segmentation is unreliable.
+  - Useful as a fallback for weird PDFs.
+
+**Toggle B — Output mode: `Fast (simple)` vs `Highest accuracy (tables + reconciliation)`**
+- **Default**: `Highest accuracy` (recommended for this product)
+
+`Fast (simple)` (good for quick previews)
+- Prefer text-first extraction; skip expensive fallbacks when confidence is “good enough”.
+- Store extracted results as JSON + citations, but keep validation lighter.
+- CSV export may be “best effort” for line items.
+
+`Highest accuracy (tables + reconciliation)` (recommended for production exports)
+- Always attempt table-aware extraction for line items.
+- Run strict deterministic validation + reconciliation; if it fails, mark `needs_review`.
+- Use vision fallback more aggressively for scanned/low-quality pages.
+- Persist **structured `line_items` rows** in the DB (typed numeric fields) and keep RAG chunks primarily for **search + citations**.
+
+**Important implementation note:** even when `Fast (simple)` is selected, keep the internal architecture compatible with the high-accuracy path (same schema, same provenance tables). That way you can “re-run with higher accuracy” later without changing how invoices are stored.
 
 #### 3. CSV Export
 - Configurable field selection
@@ -1589,13 +1653,129 @@ Reranking is critical for invoices because many chunks are semantically similar 
    - Provide chunks + structured DB fields to the chat model.
    - Enforce the citations policy for any invoice-specific numeric/date/ID/count claims.
 
+##### Chunking strategy (implemented) — invoices are structure-first
+
+Invoices are semi-structured, so the default chunking strategy should be **region/structure-first** (page/blocks/tables), with a token-based fallback only when needed.
+
+**Primary goals**
+- High recall for “find the right invoice” queries
+- High precision for citations (tight snippets: totals block, a single line item row)
+- Stable boundaries for dedupe + re-embedding
+- Table-aware handling for line items
+
+###### Chunk types to generate (per invoice)
+
+1) `page_text` (1 per page)
+- Cleaned extracted text for that page.
+- Best for broad recall (PO number, terms, vendor name, invoice number).
+
+2) `header` (0–1 per invoice, plus optional per-page if needed)
+- Vendor/buyer blocks, invoice identifiers, dates, terms.
+
+3) `totals` (0–1 per invoice, sometimes per page)
+- Subtotal, tax, total, balance due, currency.
+- Keep this chunk small to keep citations unambiguous.
+
+4) `line_items_group` (table-aware)
+- Extract detected tables and chunk **by rows**.
+- Repeat the table header row in every chunk.
+- Start with **10–20 rows per chunk**.
+
+5) `line_item_row` (optional, quality-first)
+- When `Highest accuracy` is enabled, optionally embed **one row per chunk** for maximum precision (“find the line item containing …”).
+- This increases chunk count, but it improves retrieval + citations for dense invoices.
+
+6) `remittance` (0–1 per invoice)
+- Remit-to address, bank/ACH/wire details, payment instructions.
+
+###### Table chunk formatting (stable text rendering)
+
+When embedding line items as text, render rows into a consistent, readable format:
+
+```text
+LINE ITEMS (page 2)
+Columns: SKU | Description | Qty | Unit | Unit Price | Line Total
+- 12345 | Shampoo 500ml | 2 | ea | 8.99 | 17.98
+- 67890 | Conditioner 500ml | 1 | ea | 9.49 | 9.49
+```
+
+Rules:
+- Keep each row intact (don’t split across chunks).
+- Keep column order stable.
+- Preserve important symbols (currency, %, negative signs).
+
+###### Fallback token chunking (only when structure detection fails)
+
+If text extraction is good but blocks/tables can’t be reliably segmented:
+- Target chunk size: **350–700 tokens**
+- Overlap: **60–120 tokens**
+
+Prefer splitting on natural boundaries before token limits:
+- page boundaries
+- double newlines (`\n\n`)
+- headings/labels (`INVOICE`, `TOTAL`, `REMIT TO`, `TERMS`)
+- table-like runs (multiple aligned spaces)
+
+###### Add lightweight context headers before embedding (high leverage)
+
+Prepend a small, consistent header to each chunk before embedding:
+
+```text
+VENDOR: <normalized vendor name>
+DOC: <original filename>
+INVOICE_ID: <uuid>
+INVOICE_NUMBER: <if known>
+PAGE: <page number>
+SECTION: <chunk_type>
+---
+<chunk text>
+```
+
+This substantially improves matching for short entity-like queries (invoice numbers, vendor names, PO, terms).
+
+###### Bundle PDFs (multi-invoice in one file)
+
+Default behavior (Toggle A `ON`): detect invoice boundaries and create **one `invoice_id` per detected invoice**.
+
+Boundary signals to use:
+- repeated `Invoice #` / `Invoice Number` / `INV-` patterns
+- presence of `Bill To` / `Ship To` / `Remit To`
+- totals blocks resetting
+- page headers changing
+
+Store segmentation metadata on the invoice:
+- `source_document_id`
+- `page_start`, `page_end`
+- optional `sub_document_index`
+
+##### pgvector indexing defaults (implemented)
+
+Because this project commits to `PostgreSQL + pgvector`, set clear initial defaults you’ll actually implement:
+
+- Use `HNSW` for the `invoice_embeddings.embedding` index for low-latency similarity search.
+- Query shape: apply metadata filters first (workspace/supplier/date/status) → vector search to a candidate pool (e.g. `50`) → rerank to `8–12`.
+- Keep embeddings in a separate table so you can re-embed without rewriting chunks.
+
+Example index (migration snippet):
+
+```sql
+-- HNSW index on embeddings
+create index invoice_embeddings_embedding_hnsw
+  on invoice_embeddings
+  using hnsw (embedding vector_cosine_ops)
+  with (m = 16, ef_construction = 128);
+
+-- Common filter indexes (adjust to your query patterns)
+create index invoices_workspace_date_idx on invoices (workspace_id, invoice_date);
+create index invoices_supplier_idx on invoices (workspace_id, supplier_id);
+```
+
 ##### RAG Pipeline Implementation with Reranking
 
 ```typescript
 // apps/api/src/services/rag.service.ts
+import { sql } from 'kysely';
 import { db } from '../db';
-import { invoiceChunks, invoiceEmbeddings, invoices } from '../db/schema';
-import { cosineDistance, desc, sql, and, gte, lte, eq } from 'drizzle-orm';
 import type { AIServices } from '../lib/ai';
 
 interface RetrievalOptions {
@@ -1630,28 +1810,27 @@ export async function retrieveWithReranking(
   const queryEmbedding = await aiServices.embedding.embedText(query);
 
   // Step 2: Vector search for candidate chunks
-  const candidates = await db
-    .select({
-      chunkId: invoiceChunks.id,
-      invoiceId: invoiceChunks.invoiceId,
-      text: invoiceChunks.chunkText,
-      page: invoiceChunks.page,
-      // Cosine similarity (1 - cosine distance)
-      similarity: sql<number>`1 - (${invoiceEmbeddings.embedding} <=> ${JSON.stringify(queryEmbedding)}::vector)`,
-    })
-    .from(invoiceChunks)
-    .innerJoin(invoiceEmbeddings, eq(invoiceEmbeddings.chunkId, invoiceChunks.id))
-    .innerJoin(invoices, eq(invoices.id, invoiceChunks.invoiceId))
-    .where(
-      and(
-        filters?.supplierId ? eq(invoices.supplierId, filters.supplierId) : undefined,
-        filters?.dateFrom ? gte(invoices.invoiceDate, filters.dateFrom) : undefined,
-        filters?.dateTo ? lte(invoices.invoiceDate, filters.dateTo) : undefined,
-        filters?.invoiceId ? eq(invoiceChunks.invoiceId, filters.invoiceId) : undefined
-      )
-    )
-    .orderBy(desc(sql`1 - (${invoiceEmbeddings.embedding} <=> ${JSON.stringify(queryEmbedding)}::vector)`))
-    .limit(candidatePool);
+  let q = db
+    .selectFrom('invoice_chunks')
+    .innerJoin('invoice_embeddings', 'invoice_embeddings.chunk_id', 'invoice_chunks.id')
+    .innerJoin('invoices', 'invoices.id', 'invoice_chunks.invoice_id')
+    .select(({ ref }) => [
+      'invoice_chunks.id as chunkId',
+      'invoice_chunks.invoice_id as invoiceId',
+      'invoice_chunks.chunk_text as text',
+      'invoice_chunks.page as page',
+      sql<number>`1 - (${ref('invoice_embeddings.embedding')} <=> ${sql.val(JSON.stringify(queryEmbedding))}::vector)`.as('similarity'),
+    ]);
+
+  if (filters?.supplierId) q = q.where('invoices.supplier_id', '=', filters.supplierId);
+  if (filters?.dateFrom) q = q.where('invoices.invoice_date', '>=', filters.dateFrom);
+  if (filters?.dateTo) q = q.where('invoices.invoice_date', '<=', filters.dateTo);
+  if (filters?.invoiceId) q = q.where('invoice_chunks.invoice_id', '=', filters.invoiceId);
+
+  const candidates = await q
+    .orderBy('similarity', 'desc')
+    .limit(candidatePool)
+    .execute();
 
   if (candidates.length === 0) {
     return [];
@@ -1679,14 +1858,22 @@ export async function retrieveWithReranking(
   // Step 5: Enrich with invoice metadata for citations
   const enrichedResults = await Promise.all(
     results.map(async (chunk) => {
-      const invoice = await db.query.invoices.findFirst({
-        where: eq(invoices.id, chunk.invoiceId),
-        with: { supplier: true },
-      });
+      // Kysely-style enrichment (avoid ORM-specific helpers like `findFirst`).
+      // Extract invoiceNumber from JSONB if you store it in `extracted_data`.
+      const invoice = await db
+        .selectFrom('invoices')
+        .leftJoin('suppliers', 'suppliers.id', 'invoices.supplier_id')
+        .select(({ ref }) => [
+          'invoices.id as invoiceId',
+          sql<string | null>`(${ref('invoices.extracted_data')}->>'invoiceNumber')`.as('invoiceNumber'),
+          'suppliers.name as supplierName',
+        ])
+        .where('invoices.id', '=', chunk.invoiceId)
+        .executeTakeFirst();
       return {
         ...chunk,
-        invoiceNumber: invoice?.extractedData?.invoiceNumber,
-        supplierName: invoice?.supplier?.name,
+        invoiceNumber: invoice?.invoiceNumber ?? undefined,
+        supplierName: invoice?.supplierName ?? undefined,
       };
     })
   );
@@ -1791,8 +1978,8 @@ export async function chatWithInvoices(
 ┌──────────────────┐ ┌────────────────────────────┐ ┌──────────────────┐
 │ PDF Microservice │ │   AI Service (Provider-    │ │   Data Service   │
 │    (Docker)      │ │      Agnostic Layer)       │ │  ┌────────────┐  │
-│  ┌────────────┐  │ │  ┌──────────────────────┐  │ │  │ Drizzle    │  │
-│  │ Option A:  │  │ │  │ @ai-sdk/openai-      │  │ │  │   ORM      │  │
+│  ┌────────────┐  │ │  ┌──────────────────────┐  │ │  │ Kysely     │  │
+│  │ Option A:  │  │ │  │ @ai-sdk/openai-      │  │ │  │   + SQL    │  │
 │  │ Python +   │  │ │  │    compatible        │  │ │  └────────────┘  │
 │  │ pdfplumber │  │ │  └──────────────────────┘  │ │  ┌────────────┐  │
 │  │ (MIT) ✅   │  │ │  ┌────────┐ ┌───────────┐  │ │  │ PostgreSQL │  │
@@ -1974,7 +2161,7 @@ involens/
 │       │   │   ├── extraction.service.ts
 │       │   │   └── export.service.ts
 │       │   ├── db/
-│       │   │   ├── schema.ts         # Drizzle schema
+│       │   │   ├── types.ts          # Kysely DB types (generated or hand-written)
 │       │   │   ├── migrations/
 │       │   │   └── index.ts
 │       │   ├── lib/
@@ -2061,7 +2248,7 @@ involens/
   "dependencies": {
     "hono": "^4.11.0",
     "@hono/zod-validator": "^0.5.0",
-    "drizzle-orm": "^0.45.0",
+    "kysely": "^0.28.0",
     "postgres": "^3.4.0",
     "ai": "^6.0.0",
     "@ai-sdk/openai-compatible": "^2.0.0",
@@ -2074,7 +2261,7 @@ involens/
     "date-fns": "^4.1.0"
   },
   "devDependencies": {
-    "drizzle-kit": "^0.31.0",
+    "kysely-codegen": "^0.18.0",
     "@types/bun": "^1.3.0",
     "typescript": "^5.8.0"
   }
@@ -2180,150 +2367,156 @@ GET    /api/suppliers/:id       # Get supplier details
 
 ### Data Models
 
-#### Drizzle Schema (apps/api/src/db/schema.ts)
+#### Database schema + `Kysely` types
+
+With `Kysely`, treat the database schema as **SQL-first** (migrations), and keep TypeScript types in sync either by:
+- generating DB types (recommended) with `kysely-codegen`, or
+- maintaining them manually for a small schema.
+
+##### SQL (migration example)
+
+```sql
+-- apps/api/src/db/migrations/001_init.sql
+
+-- Enable pgvector
+create extension if not exists vector;
+
+create type invoice_status as enum ('uploaded', 'processing', 'extracted', 'failed', 'needs_review');
+create type payment_status as enum ('pending', 'paid', 'overdue', 'cancelled');
+
+create table suppliers (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null,
+  name text not null,
+  normalized_name text not null,
+  email text,
+  phone text,
+  address jsonb,
+  metadata jsonb,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table documents (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null,
+  filename text not null,
+  sha256 text not null,
+  mime text not null,
+  size_bytes int not null,
+  page_count int,
+  storage_path text not null,
+  created_at timestamptz not null default now()
+);
+
+create table invoices (
+  id uuid primary key default gen_random_uuid(),
+  workspace_id uuid not null,
+  supplier_id uuid references suppliers(id),
+  document_id uuid not null references documents(id),
+  status invoice_status not null default 'uploaded',
+  payment_status payment_status default 'pending',
+  extracted_data jsonb,
+  raw_text text,
+  confidence real,
+  field_confidences jsonb,
+  summary text,
+  ai_model text,
+  invoice_date timestamptz,
+  due_date timestamptz,
+  paid_at timestamptz,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+create table invoice_chunks (
+  id uuid primary key default gen_random_uuid(),
+  invoice_id uuid not null references invoices(id),
+  document_id uuid not null references documents(id),
+  page int,
+  chunk_index int not null,
+  chunk_text text not null,
+  chunk_hash text not null,
+  created_at timestamptz not null default now()
+);
+
+-- IMPORTANT: `vector(N)` requires a fixed dimension.
+-- If using Qwen3-Embedding-8B with a chosen output dim of 4096, this should be `vector(4096)`.
+create table invoice_embeddings (
+  id uuid primary key default gen_random_uuid(),
+  chunk_id uuid not null references invoice_chunks(id),
+  embedding_provider text not null,
+  embedding_model text not null,
+  embedding_dims int not null,
+  embedding vector(4096) not null,
+  created_at timestamptz not null default now()
+);
+```
+
+##### `Kysely` DB types (simplified)
 
 ```typescript
-import { pgTable, text, timestamp, jsonb, real, uuid, integer, boolean, pgEnum } from 'drizzle-orm/pg-core';
-import { vector } from 'drizzle-orm/pg-core'; // pgvector extension
+// apps/api/src/db/types.ts
+// (Generate this with `kysely-codegen` in real projects.)
 
-export const invoiceStatusEnum = pgEnum('invoice_status', [
-  'uploaded',
-  'processing', 
-  'extracted',
-  'failed',
-  'needs_review'
-]);
+export type InvoiceStatus = 'uploaded' | 'processing' | 'extracted' | 'failed' | 'needs_review';
+export type PaymentStatus = 'pending' | 'paid' | 'overdue' | 'cancelled';
 
-export const paymentStatusEnum = pgEnum('payment_status', [
-  'pending',
-  'paid',
-  'overdue',
-  'cancelled'
-]);
+export interface DB {
+  suppliers: {
+    id: string;
+    workspace_id: string;
+    name: string;
+    normalized_name: string;
+    email: string | null;
+    phone: string | null;
+    address: unknown | null;
+    metadata: unknown | null;
+    created_at: Date;
+    updated_at: Date;
+  };
 
-export const suppliers = pgTable('suppliers', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  // Future: multi-tenant. For MVP single-tenant, this can be a constant.
-  workspaceId: uuid('workspace_id').notNull(),
-  name: text('name').notNull(),
-  normalizedName: text('normalized_name').notNull(),
-  email: text('email'),
-  phone: text('phone'),
-  address: jsonb('address'),
-  metadata: jsonb('metadata'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
+  invoices: {
+    id: string;
+    workspace_id: string;
+    supplier_id: string | null;
+    document_id: string;
+    status: InvoiceStatus;
+    payment_status: PaymentStatus | null;
+    extracted_data: unknown | null;
+    raw_text: string | null;
+    confidence: number | null;
+    field_confidences: unknown | null;
+    summary: string | null;
+    ai_model: string | null;
+    invoice_date: Date | null;
+    due_date: Date | null;
+    paid_at: Date | null;
+    created_at: Date;
+    updated_at: Date;
+  };
 
-export const documents = pgTable('documents', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  workspaceId: uuid('workspace_id').notNull(),
-  filename: text('filename').notNull(),
-  sha256: text('sha256').notNull(),
-  mime: text('mime').notNull(),
-  sizeBytes: integer('size_bytes').notNull(),
-  pageCount: integer('page_count'),
-  storagePath: text('storage_path').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+  invoice_chunks: {
+    id: string;
+    invoice_id: string;
+    document_id: string;
+    page: number | null;
+    chunk_index: number;
+    chunk_text: string;
+    chunk_hash: string;
+    created_at: Date;
+  };
 
-export const invoices = pgTable('invoices', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  workspaceId: uuid('workspace_id').notNull(),
-  supplierId: uuid('supplier_id').references(() => suppliers.id),
-  documentId: uuid('document_id').references(() => documents.id).notNull(),
-  
-  // File info
-  // Keep document metadata on `documents`; store only foreign key here.
-  
-  // Status
-  status: invoiceStatusEnum('status').default('uploaded').notNull(),
-  paymentStatus: paymentStatusEnum('payment_status').default('pending'),
-  
-  // Extracted data
-  extractedData: jsonb('extracted_data'),
-  rawText: text('raw_text'),
-  
-  // AI metadata
-  confidence: real('confidence'),
-  fieldConfidences: jsonb('field_confidences'),
-  summary: text('summary'),
-  aiModel: text('ai_model'),
-  
-  // Timestamps
-  invoiceDate: timestamp('invoice_date'),
-  dueDate: timestamp('due_date'),
-  paidAt: timestamp('paid_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
-
-export const lineItems = pgTable('line_items', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  invoiceId: uuid('invoice_id').references(() => invoices.id).notNull(),
-  description: text('description'),
-  quantity: real('quantity'),
-  unitPrice: real('unit_price'),
-  total: real('total'),
-  category: text('category'),
-  confidence: real('confidence'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
-
-export const invoiceChunks = pgTable('invoice_chunks', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  invoiceId: uuid('invoice_id').references(() => invoices.id).notNull(),
-  documentId: uuid('document_id').references(() => documents.id).notNull(),
-  page: integer('page'),
-  chunkIndex: integer('chunk_index').notNull(),
-  chunkText: text('chunk_text').notNull(),
-  chunkHash: text('chunk_hash').notNull(),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
-
-export const invoiceEmbeddings = pgTable('invoice_embeddings', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  chunkId: uuid('chunk_id').references(() => invoiceChunks.id).notNull(),
-  embeddingProvider: text('embedding_provider').notNull(),
-  embeddingModel: text('embedding_model').notNull(),
-  embeddingDims: integer('embedding_dims').notNull(),
-  // IMPORTANT: pgvector columns require a fixed dimension. For MVP, enforce one embedding model per workspace.
-  // Replace `EMBEDDING_DIMS` with your chosen workspace embedding dimension at build-time.
-  embedding: vector('embedding', { dimensions: EMBEDDING_DIMS }),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
-
-export const chatConversations = pgTable('chat_conversations', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  title: text('title'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull(),
-});
-
-export const chatMessages = pgTable('chat_messages', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  conversationId: uuid('conversation_id').references(() => chatConversations.id).notNull(),
-  role: text('role').notNull(), // 'user' | 'assistant'
-  content: text('content').notNull(),
-  sources: jsonb('sources'), // Referenced invoice IDs
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
-
-export const extractionLogs = pgTable('extraction_logs', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  invoiceId: uuid('invoice_id').references(() => invoices.id).notNull(),
-  provider: text('provider').notNull(),
-  model: text('model').notNull(),
-  promptVersion: text('prompt_version'),
-  temperature: real('temperature'),
-  promptTokens: integer('prompt_tokens'),
-  completionTokens: integer('completion_tokens'),
-  latencyMs: integer('latency_ms'),
-  costEstimate: real('cost_estimate'),
-  rawResponse: jsonb('raw_response'),
-  error: text('error'),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-});
+  invoice_embeddings: {
+    id: string;
+    chunk_id: string;
+    embedding_provider: string;
+    embedding_model: string;
+    embedding_dims: number;
+    embedding: unknown; // pgvector driver mapping varies; typically handled via `sql` casts
+    created_at: Date;
+  };
+}
 ```
 
 #### Zod Schema for Invoice Extraction (packages/shared/src/schemas/invoice.ts)
@@ -2620,7 +2813,7 @@ cd involens
 bun install
 
 # Start database
-docker compose up -d postgres
+docker compose up -d db
 
 # Run migrations
 bun run db:migrate
@@ -2657,7 +2850,7 @@ EXTRACTION_HEADERS_JSON={}
 EMBEDDING_BASE_URL=https://your-embedding-provider/v1
 EMBEDDING_API_KEY=your-embedding-api-key
 EMBEDDING_MODEL=Qwen3-Embedding-8B
-EMBEDDING_DIMS=1024
+EMBEDDING_DIMS=4096
 EMBEDDING_HEADERS_JSON={}
 
 # Reranking (e.g., Qwen3-Reranker-8B)
@@ -2848,7 +3041,7 @@ Based on analysis of invoice management workflows, here are additional features 
 - [Svelte 5 Runes](https://svelte.dev/docs/svelte/what-are-runes)
 - [Bun Documentation](https://bun.sh/docs)
 - [Hono Documentation](https://hono.dev/docs)
-- [Drizzle ORM](https://orm.drizzle.team/docs/overview)
+- [Kysely Documentation](https://kysely.dev/)
 - [Vercel AI SDK](https://sdk.vercel.ai/docs)
 - [AI SDK OpenAI-Compatible Provider](https://sdk.vercel.ai/providers/community-providers/openai-compatible)
 - [pgvector](https://github.com/pgvector/pgvector)
