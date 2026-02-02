@@ -15,7 +15,7 @@ InvoLens is an AI-powered invoice management tool for:
 | Component | Technology | Notes |
 |-----------|------------|-------|
 | Runtime | Bun 1.3.x | Primary runtime, Node.js fallback |
-| Frontend | SvelteKit | Not yet implemented |
+| Frontend | SvelteKit | Svelte 5 + Tailwind CSS v4 |
 | Backend | Hono + TypeScript | API at `apps/api` |
 | Database | PostgreSQL 17 + pgvector | Via Docker |
 | ORM | Kysely | Type-safe SQL |
@@ -81,8 +81,6 @@ involens/
 │       └── .env                # Frontend environment
 ├── packages/
 │   └── shared/                 # Shared types/schemas (IMPLEMENTED)
-├── services/
-│   └── pdf-vision/             # Python vision service (DEPRECATED - use TypeScript)
 ├── docker-compose.yml          # PostgreSQL + pgvector
 └── RESEARCH.md                 # Full technical specification
 ```

@@ -74,25 +74,6 @@ uploads/
 !EXAMPLE-INVOICES/*.pdf
 
 # =============================================================================
-# Python (services/pdf-vision)
-# =============================================================================
-__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.Python
-env/
-venv/
-.venv/
-ENV/
-.eggs/
-*.egg-info/
-*.egg
-.mypy_cache/
-.pytest_cache/
-.ruff_cache/
-
-# =============================================================================
 # Docker
 # =============================================================================
 # Ignore local docker data volumes (if mounted locally)

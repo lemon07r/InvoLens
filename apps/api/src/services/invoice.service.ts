@@ -1,7 +1,7 @@
 import { db } from '../db';
 import { extractPDF } from '../lib/pdf/extractor';
 import { storeFile, validatePDF, getFile } from '../lib/storage';
-import { createAIServices, type AIServices } from '../lib/ai';
+import { createAIServices } from '../lib/ai';
 import { extractInvoiceWithAI } from '../lib/ai/extraction';
 import { SUMMARY_SYSTEM_PROMPT, createSummaryPrompt } from '../lib/ai/prompts';
 import { validateExtractedInvoice, type ExtractedInvoiceData } from '@involens/shared';
@@ -89,7 +89,7 @@ export async function processInvoiceUpload(
   try {
     // AI extraction
     const aiServices = createAIServices();
-    const extractedData = await extractInvoiceData(aiServices, extraction.text);
+    const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
     const validationResult = validateExtractedInvoice(extractedData);
 
     // Generate summary
@@ -160,13 +160,6 @@ export async function processInvoiceUpload(
       error: error instanceof Error ? error.message : 'Unknown error',
     };
   }
-}
-
-async function extractInvoiceData(
-  aiServices: AIServices,
-  text: string
-): Promise<ExtractedInvoiceData> {
-  return extractInvoiceWithAI(text, aiServices);
 }
 
 async function findOrCreateSupplier(
@@ -414,7 +407,7 @@ export async function reprocessInvoice(invoiceId: string, workspaceId: string = 
   // Re-extract
   const extraction = await extractPDF(buffer);
   const aiServices = createAIServices();
-  const extractedData = await extractInvoiceData(aiServices, extraction.text);
+  const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
   const validationResult = validateExtractedInvoice(extractedData);
 
   // Update invoice

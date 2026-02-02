@@ -90,7 +90,6 @@ export async function retrieveWithReranking(
 
   // Step 3: Rerank with Qwen3-Reranker-8B
   console.log('[RAG] Step 3: Reranking...');
-  const rerankStart = Date.now();
   try {
     const reranked = await aiServices.reranker.rerank(
       query,

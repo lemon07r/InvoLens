@@ -83,11 +83,9 @@ curl -X POST http://localhost:3000/api/chat \
 involens/
 ├── apps/
 │   ├── api/          # Hono backend
-│   └── web/          # SvelteKit frontend (not implemented)
+│   └── web/          # SvelteKit frontend (Svelte 5 + Tailwind CSS v4)
 ├── packages/
 │   └── shared/       # Shared types/schemas
-├── services/
-│   └── pdf-vision/   # Python vision service (optional)
 ├── docs/             # Implementation guides
 └── EXAMPLE-INVOICES/ # Sample invoices for testing
 ```
