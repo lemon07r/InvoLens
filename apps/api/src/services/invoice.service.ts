@@ -1,13 +1,12 @@
 import { db } from '../db';
 import { extractPDF } from '../lib/pdf/extractor';
 import { storeFile, validatePDF, getFile } from '../lib/storage';
-import { createAIServices } from '../lib/ai';
+import { getAIServices } from '../lib/ai';
 import { extractInvoiceWithAI } from '../lib/ai/extraction';
 import { SUMMARY_SYSTEM_PROMPT, createSummaryPrompt } from '../lib/ai/prompts';
 import { validateExtractedInvoice, type ExtractedInvoiceData } from '@involens/shared';
 import { sql } from 'kysely';
-
-const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
+import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
 
 interface ProcessResult {
   invoiceId: string;
@@ -88,7 +87,7 @@ export async function processInvoiceUpload(
 
   try {
     // AI extraction
-    const aiServices = createAIServices();
+    const aiServices = getAIServices();
     const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
     const validationResult = validateExtractedInvoice(extractedData);
 
@@ -406,7 +405,7 @@ export async function reprocessInvoice(invoiceId: string, workspaceId: string = 
 
   // Re-extract
   const extraction = await extractPDF(buffer);
-  const aiServices = createAIServices();
+  const aiServices = getAIServices();
   const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
   const validationResult = validateExtractedInvoice(extractedData);
 

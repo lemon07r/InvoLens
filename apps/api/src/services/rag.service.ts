@@ -1,9 +1,8 @@
 import { sql } from 'kysely';
 import { db } from '../db';
-import { createAIServices, type AIServices } from '../lib/ai';
+import { getAIServices, type AIServices } from '../lib/ai';
 import { CHAT_SYSTEM_PROMPT, createChatContextPrompt } from '../lib/ai/prompts';
-
-const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
+import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
 
 interface RetrievalOptions {
   query: string;
@@ -142,7 +141,7 @@ export async function chatWithInvoices(
   history: { role: 'user' | 'assistant'; content: string }[] = [],
   workspaceId: string = DEFAULT_WORKSPACE_ID
 ): Promise<ChatResponse> {
-  const aiServices = createAIServices();
+  const aiServices = getAIServices();
   const CHAT_TIMEOUT_MS = parseInt(process.env.CHAT_TIMEOUT_MS || '45000'); // 45s default
 
   // Retrieve relevant chunks (with timeout - embedding API can be slow)
@@ -188,7 +187,7 @@ export async function chatWithInvoices(
 
 // Generate embeddings for invoice chunks
 export async function generateChunkEmbeddings(invoiceId: string): Promise<number> {
-  const aiServices = createAIServices();
+  const aiServices = getAIServices();
 
   // Get chunks without embeddings
   const chunks = await db

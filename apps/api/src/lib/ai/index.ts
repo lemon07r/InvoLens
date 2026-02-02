@@ -1,8 +1,38 @@
-import { createChatClient } from './clients/chat-client';
-import { createEmbeddingClient } from './clients/embedding-client';
-import { createRerankerClient } from './clients/reranker-client';
+import { createChatClient, type ChatClient } from './clients/chat-client';
+import { createEmbeddingClient, type EmbeddingClient } from './clients/embedding-client';
+import { createRerankerClient, type RerankerClient } from './clients/reranker-client';
 
-export function createAIServices() {
+/**
+ * AI Services interface - explicitly defined to avoid circular reference
+ */
+export interface AIServices {
+  chat: ChatClient;
+  extraction: ChatClient;
+  embedding: EmbeddingClient;
+  reranker: RerankerClient;
+}
+
+// Singleton instance for AI services
+let _aiServicesInstance: AIServices | null = null;
+
+/**
+ * Get or create AI services singleton.
+ * Uses lazy initialization to avoid creating clients until needed.
+ * The singleton pattern avoids recreating HTTP clients on every call.
+ */
+export function getAIServices(): AIServices {
+  if (!_aiServicesInstance) {
+    _aiServicesInstance = createAIServices();
+  }
+  return _aiServicesInstance;
+}
+
+/**
+ * Create new AI services instance.
+ * Prefer using getAIServices() for the singleton instance.
+ * Use this only when you need a fresh instance with different config.
+ */
+export function createAIServices(): AIServices {
   // Chat/Extraction - Kimi K2.5 via nahcrof or canopywave
   const chatBaseURL = process.env.CHAT_BASE_URL || 'https://ai.nahcrof.com/v1';
   const chatApiKey = process.env.CHAT_API_KEY || process.env.NAHCROF_API_KEY || '';
@@ -52,8 +82,6 @@ export function createAIServices() {
   return { chat, extraction, embedding, reranker };
 }
 
-export type AIServices = ReturnType<typeof createAIServices>;
-
-export { createChatClient } from './clients/chat-client';
-export { createEmbeddingClient } from './clients/embedding-client';
-export { createRerankerClient } from './clients/reranker-client';
+export { createChatClient, type ChatClient } from './clients/chat-client';
+export { createEmbeddingClient, type EmbeddingClient } from './clients/embedding-client';
+export { createRerankerClient, type RerankerClient } from './clients/reranker-client';

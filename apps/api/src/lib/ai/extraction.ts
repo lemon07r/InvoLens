@@ -1,4 +1,4 @@
-import { createAIServices, type AIServices } from './index';
+import { getAIServices, type AIServices } from './index';
 import { invoiceExtractionSchema, type ExtractedInvoiceData } from '@involens/shared';
 import { EXTRACTION_SYSTEM_PROMPT, createExtractionPrompt } from './prompts';
 
@@ -10,7 +10,7 @@ export async function extractInvoiceWithAI(
   text: string,
   aiServices?: AIServices
 ): Promise<ExtractedInvoiceData> {
-  const ai = aiServices || createAIServices();
+  const ai = aiServices || getAIServices();
   
   const systemPrompt = `${EXTRACTION_SYSTEM_PROMPT}
 
