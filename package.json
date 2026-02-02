@@ -1,0 +1,22 @@
+{
+  "name": "involens",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "turbo run test",
+    "db:migrate": "bun run --cwd apps/api db:migrate",
+    "db:generate": "bun run --cwd apps/api db:generate"
+  },
+  "devDependencies": {
+    "turbo": "^2.8.1",
+    "typescript": "^5.9.3"
+  },
+  "packageManager": "bun@1.3.8"
+}

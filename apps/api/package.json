@@ -1,0 +1,32 @@
+{
+  "name": "@involens/api",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run --watch src/index.ts",
+    "build": "bun build src/index.ts --outdir dist --target bun",
+    "start": "bun run dist/index.js",
+    "typecheck": "tsc --noEmit",
+    "db:migrate": "bun run src/db/migrate.ts",
+    "db:generate": "bun run src/db/generate-types.ts",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@ai-sdk/openai-compatible": "^2.0.26",
+    "@hono/zod-validator": "^0.7.6",
+    "@involens/shared": "workspace:*",
+    "ai": "^6.0.67",
+    "hono": "^4.11.7",
+    "kysely": "^0.28.11",
+    "pg": "^8.18.0",
+    "pdfjs-dist": "^5.4.624",
+    "unpdf": "^1.4.0",
+    "zod": "^4.3.6"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.3.8",
+    "@types/pg": "^8.16.0",
+    "typescript": "^5.9.3"
+  }
+}

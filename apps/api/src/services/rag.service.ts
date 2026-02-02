@@ -1,0 +1,244 @@
+import { sql } from 'kysely';
+import { db } from '../db';
+import { createAIServices, type AIServices } from '../lib/ai';
+import { CHAT_SYSTEM_PROMPT, createChatContextPrompt } from '../lib/ai/prompts';
+
+const DEFAULT_WORKSPACE_ID = '00000000-0000-0000-0000-000000000000';
+
+interface RetrievalOptions {
+  query: string;
+  workspaceId?: string;
+  topK?: number;
+  candidatePool?: number;
+  filters?: {
+    supplierId?: string;
+    dateFrom?: Date;
+    dateTo?: Date;
+  };
+}
+
+interface RetrievedChunk {
+  chunkId: string;
+  invoiceId: string;
+  text: string;
+  page: number | null;
+  chunkType: string;
+  relevanceScore: number;
+  invoiceNumber?: string;
+  supplierName?: string;
+}
+
+export async function retrieveWithReranking(
+  aiServices: AIServices,
+  options: RetrievalOptions
+): Promise<RetrievedChunk[]> {
+  const { 
+    query, 
+    workspaceId = DEFAULT_WORKSPACE_ID, 
+    topK = 8, 
+    candidatePool = 50, 
+    filters 
+  } = options;
+
+  // Step 1: Generate query embedding
+  const queryEmbedding = await aiServices.embedding.embedText(query);
+
+  // Step 2: Vector search for candidates
+  let baseQuery = db
+    .selectFrom('invoice_chunks')
+    .innerJoin('invoice_embeddings', 'invoice_embeddings.chunk_id', 'invoice_chunks.id')
+    .innerJoin('invoices', 'invoices.id', 'invoice_chunks.invoice_id')
+    .leftJoin('suppliers', 'suppliers.id', 'invoices.supplier_id')
+    .where('invoices.workspace_id', '=', workspaceId);
+
+  if (filters?.supplierId) {
+    baseQuery = baseQuery.where('invoices.supplier_id', '=', filters.supplierId);
+  }
+  if (filters?.dateFrom) {
+    baseQuery = baseQuery.where('invoices.invoice_date', '>=', filters.dateFrom);
+  }
+  if (filters?.dateTo) {
+    baseQuery = baseQuery.where('invoices.invoice_date', '<=', filters.dateTo);
+  }
+
+  const embeddingVector = `[${queryEmbedding.join(',')}]`;
+  
+  const candidates = await baseQuery
+    .select([
+      'invoice_chunks.id as chunk_id',
+      'invoice_chunks.invoice_id',
+      'invoice_chunks.chunk_text as text',
+      'invoice_chunks.page',
+      'invoice_chunks.chunk_type',
+      sql<string>`invoices.extracted_data->>'invoiceNumber'`.as('invoice_number'),
+      'suppliers.name as supplier_name',
+    ])
+    .orderBy(sql`invoice_embeddings.embedding <=> ${embeddingVector}::vector`)
+    .limit(candidatePool)
+    .execute();
+
+  if (candidates.length === 0) {
+    return [];
+  }
+
+  // Step 3: Rerank with Qwen3-Reranker-8B
+  try {
+    const reranked = await aiServices.reranker.rerank(
+      query,
+      candidates.map(c => c.text),
+      topK
+    );
+
+    // Step 4: Map back to full chunk data
+    return reranked.map(r => ({
+      chunkId: candidates[r.index].chunk_id,
+      invoiceId: candidates[r.index].invoice_id,
+      text: candidates[r.index].text,
+      page: candidates[r.index].page,
+      chunkType: candidates[r.index].chunk_type,
+      relevanceScore: r.relevanceScore,
+      invoiceNumber: candidates[r.index].invoice_number ?? undefined,
+      supplierName: candidates[r.index].supplier_name ?? undefined,
+    }));
+  } catch (error) {
+    console.error('Reranking failed, using vector search results:', error);
+    // Fallback to vector search results without reranking
+    return candidates.slice(0, topK).map((c, i) => ({
+      chunkId: c.chunk_id,
+      invoiceId: c.invoice_id,
+      text: c.text,
+      page: c.page,
+      chunkType: c.chunk_type,
+      relevanceScore: 1 - (i * 0.05), // Approximate score based on position
+      invoiceNumber: c.invoice_number ?? undefined,
+      supplierName: c.supplier_name ?? undefined,
+    }));
+  }
+}
+
+interface ChatResponse {
+  response: string;
+  sources: RetrievedChunk[];
+}
+
+export async function chatWithInvoices(
+  userMessage: string,
+  history: { role: 'user' | 'assistant'; content: string }[] = [],
+  workspaceId: string = DEFAULT_WORKSPACE_ID
+): Promise<ChatResponse> {
+  const aiServices = createAIServices();
+
+  // Retrieve relevant chunks
+  const chunks = await retrieveWithReranking(aiServices, {
+    query: userMessage,
+    workspaceId,
+    topK: 10,
+    candidatePool: 50,
+  });
+
+  // Build context from chunks
+  const context = chunks
+    .map((c, i) => {
+      const header = `[Source ${i + 1}] Invoice: ${c.invoiceNumber || c.invoiceId}${c.supplierName ? ` (${c.supplierName})` : ''}${c.page ? `, Page ${c.page}` : ''}`;
+      return `${header}\n${c.text}`;
+    })
+    .join('\n\n---\n\n');
+
+  // Build messages
+  const messages: { role: 'user' | 'assistant' | 'system'; content: string }[] = [
+    { role: 'system', content: CHAT_SYSTEM_PROMPT },
+    ...history,
+    { role: 'user', content: createChatContextPrompt(context, userMessage) },
+  ];
+
+  const result = await aiServices.chat.chat(messages);
+
+  return {
+    response: result.text,
+    sources: chunks,
+  };
+}
+
+// Generate embeddings for invoice chunks
+export async function generateChunkEmbeddings(invoiceId: string): Promise<number> {
+  const aiServices = createAIServices();
+
+  // Get chunks without embeddings
+  const chunks = await db
+    .selectFrom('invoice_chunks')
+    .leftJoin('invoice_embeddings', 'invoice_embeddings.chunk_id', 'invoice_chunks.id')
+    .where('invoice_chunks.invoice_id', '=', invoiceId)
+    .where('invoice_embeddings.id', 'is', null)
+    .select(['invoice_chunks.id', 'invoice_chunks.chunk_text'])
+    .execute();
+
+  if (chunks.length === 0) {
+    return 0;
+  }
+
+  // Generate embeddings in batches
+  const batchSize = 10;
+  let generated = 0;
+
+  for (let i = 0; i < chunks.length; i += batchSize) {
+    const batch = chunks.slice(i, i + batchSize);
+    const texts = batch.map(c => c.chunk_text);
+    
+    const embeddings = await aiServices.embedding.embedMany(texts);
+    
+    // Insert embeddings
+    const values = batch.map((chunk, idx) => ({
+      chunk_id: chunk.id,
+      embedding_model: aiServices.embedding.getModel(),
+      embedding: `[${embeddings[idx].join(',')}]`,
+    }));
+
+    await db.insertInto('invoice_embeddings').values(values).execute();
+    generated += batch.length;
+  }
+
+  return generated;
+}
+
+// Save chat message to history
+export async function saveChatMessage(
+  workspaceId: string,
+  role: 'user' | 'assistant',
+  content: string,
+  sources?: RetrievedChunk[]
+): Promise<string> {
+  const [message] = await db
+    .insertInto('chat_messages')
+    .values({
+      workspace_id: workspaceId,
+      role,
+      content,
+      sources: sources ? JSON.stringify(sources) : null,
+    })
+    .returning('id')
+    .execute();
+
+  return message.id;
+}
+
+// Get chat history
+export async function getChatHistory(
+  workspaceId: string = DEFAULT_WORKSPACE_ID,
+  limit: number = 50
+) {
+  return db
+    .selectFrom('chat_messages')
+    .where('workspace_id', '=', workspaceId)
+    .select(['id', 'role', 'content', 'sources', 'created_at'])
+    .orderBy('created_at', 'desc')
+    .limit(limit)
+    .execute();
+}
+
+// Clear chat history
+export async function clearChatHistory(workspaceId: string = DEFAULT_WORKSPACE_ID) {
+  await db
+    .deleteFrom('chat_messages')
+    .where('workspace_id', '=', workspaceId)
+    .execute();
+}
