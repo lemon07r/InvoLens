@@ -2,7 +2,70 @@
 
 > **Last Updated:** February 2026  
 > **Project Status:** Research & Planning Phase  
-> **Document Version:** 1.2
+> **Document Version:** 1.4
+
+---
+
+## Key Updates (v1.4)
+
+This version includes major simplifications based on comprehensive PDF extraction tool testing:
+
+### unpdf as Primary PDF Extraction (NEW in v1.4)
+- **`unpdf` is now the PRIMARY extraction tool** - No microservice needed for most invoices
+- Tested against pdfplumber, PyMuPDF, pypdf, pdfminer.six - all achieved identical text quality (12/12)
+- **8.1ms average extraction time** with Bun (fastest MIT-licensed option)
+- Table extraction is unreliable across ALL tools - use AI parsing instead
+- Vision fallback only needed for scanned/image PDFs
+
+### Simplified Two-Tier Architecture (NEW in v1.4)
+- **Tier 1: `unpdf`** - Primary extraction for ALL text-based PDFs (in-process, ~8ms)
+- **Tier 2: Vision Extraction** - Fallback for scanned/image PDFs only
+- Removed PDF microservice requirement - simplifies deployment significantly
+
+### Updated Runtime Preference (NEW in v1.4)
+- **Bun** is the preferred runtime (fastest, best DX)
+- **Deno** as second choice ONLY when not using compatibility layer (native Deno APIs)
+- **Node.js** as last resort when Bun/Deno don't work
+- Rationale: Deno's Node.js compatibility layer adds overhead; prefer native runtimes
+
+### PDF Extraction Tool Comparison Results (NEW in v1.4)
+| Tool | Avg Time | License | Quality | Recommendation |
+|------|----------|---------|---------|----------------|
+| PyMuPDF | 3.1ms | ⚠️ AGPL | 12/12 | Avoid (license) |
+| **unpdf (Bun)** | 8.1ms | ✅ MIT | 12/12 | **PRIMARY** |
+| pypdf | 12.5ms | ✅ BSD | 12/12 | Python fallback |
+| pdfminer.six | 51.7ms | ✅ MIT | 12/12 | Not needed |
+| pdfplumber | 69.8ms | ✅ MIT | 12/12 | Vision rendering only |
+
+---
+
+## Key Updates (v1.3)
+
+This version includes improvements based on hands-on testing with real invoice samples and package version verification:
+
+### Three-Tier PDF Extraction Strategy (SUPERSEDED in v1.4)
+- **Tier 1: `unpdf`** - In-process extraction using PDF.js, fast and serverless-ready
+- **Tier 2: PDF Microservice** - pdfplumber for table extraction when needed
+- **Tier 3: Vision Extraction** - AI-powered extraction for scanned/image PDFs
+- Intelligent fallback based on quality assessment and table detection needs
+- Reduces microservice calls for simple invoices, improving performance and reducing complexity
+
+**Note:** v1.4 testing showed table extraction is unreliable across ALL tools. The microservice tier has been removed in favor of AI parsing.
+
+### Improved Invoice Boundary Detection (NEW in v1.3)
+- Added patterns for "CUSTOMER INVOICE", "SALES INVOICE", "ORDER NUMBER"
+- Better detection of multi-invoice bundle PDFs (tested on 51-page sample)
+- `PAGE: 1 OF` pattern detection for document boundaries
+
+### Package Version Updates (NEW in v1.3)
+- FastAPI updated to 0.128.x (was 0.115.x)
+- @hono/zod-validator updated to 0.7.x (was 0.5.x)
+- All other versions verified against npm/PyPI registries
+
+### New Warnings & Considerations (NEW in v1.3)
+- **PyMuPDF AGPL License Warning**: Not suitable for commercial use without licensing
+- **Rust Microservice Limitation**: pdfium-render lacks table extraction; Python recommended for invoices
+- **unpdf as First-Tier Option**: Can eliminate microservice dependency for simple invoices
 
 ---
 
@@ -10,22 +73,22 @@
 
 This version includes significant improvements based on additional research and requirements:
 
-### JavaScript Runtime Preference (NEW in v1.2)
+### JavaScript Runtime Preference (UPDATED in v1.4)
 - **Bun** is the preferred runtime wherever possible (fastest, best DX)
-- **Deno** as fallback when Bun compatibility issues arise
-- **Node.js should be minimized** unless absolutely necessary (deployment platform constraints or legacy/native dependency requirements)
+- **Deno** as second choice ONLY when using native Deno APIs (not the Node.js compatibility layer)
+- **Node.js** as last resort when Bun and native Deno don't work
 - Applies to: SvelteKit frontend, Hono backend, scripts, and tooling
+
+**Rationale:** Deno's Node.js compatibility layer adds overhead and complexity. If you need Node.js compatibility, use Bun (which has better Node.js compatibility). Only use Deno when leveraging its native APIs and ecosystem.
 
 **Important nuance (deployment reality):** some hosting providers and adapters assume `Node.js` for SSR. If you want “Bun-first” locally but still deploy reliably, treat the runtime as an *implementation detail* behind standard `fetch`/Web APIs and keep a small compatibility surface so you can run on `Bun`, `Deno`, or `Node.js` depending on target.
 
-### PDF Quality Priority for MVP (NEW in v1.2)
+### PDF Quality Priority for MVP (UPDATED in v1.4)
 - **PDF extraction quality is now critical for MVP**, not post-MVP
-- **Hybrid architecture**: TypeScript backend + dedicated PDF microservice
-- Two microservice options (choose one):
-  - **Option A (Recommended)**: Python + pdfplumber (MIT license, best table extraction)
-  - **Option B (Alternative)**: Rust + pdfium-render (Apache-2.0, best performance)
-- Complete implementation code for both options with Docker deployment
-- TypeScript client for calling PDF microservice from main API
+- **Simplified architecture (v1.4)**: unpdf for all text-based PDFs, vision fallback for scanned only
+- No microservice needed for text extraction - unpdf achieves identical quality (12/12)
+- Vision rendering service (pdfplumber) only needed for scanned/image PDFs
+- See v1.4 updates for full testing results and architecture changes
 
 ### Provider-Agnostic Design
 - **Fully provider-agnostic AI layer** using `@ai-sdk/openai-compatible` (v2.x)
@@ -54,16 +117,16 @@ This version includes significant improvements based on additional research and 
 | Vite | 7.3.x |
 | Zod | 4.3.x |
 | pdfplumber (Python) | 0.11.x |
-| FastAPI (Python) | 0.115.x |
+| FastAPI (Python) | 0.128.x |
 | pdfium-render (Rust) | 0.8.x |
 | Axum (Rust) | 0.8.x |
 
 ### New Implementation Details
-- **PDF microservice implementations** (Python and Rust options)
-- PDF processing with text extraction + table extraction + vision fallback
+- **unpdf as primary PDF extraction** (v1.4 update: no microservice needed)
+- PDF processing with text extraction + AI parsing (table extraction unreliable)
 - Zod 4.x schema with math reconciliation validation
 - Complete RAG pipeline implementation with reranking
-- Docker Compose for development with PDF microservice
+- Vision rendering service for scanned PDFs only (optional)
 - Comprehensive environment variable configuration
 
 ### Known Issues & Considerations
@@ -74,24 +137,30 @@ This version includes significant improvements based on additional research and 
 
 3. **pgvector Dimension Lock**: pgvector requires fixed dimensions per column. If you change embedding models (different dimensions), you'll need to re-embed all documents or use a migration strategy.
 
-4. **Bun + pdfjs-dist Compatibility**: pdfjs-dist may require additional configuration for Bun's runtime. With the hybrid architecture, this is less critical as the PDF microservice handles primary extraction.
+4. **Bun + unpdf Compatibility**: unpdf (which wraps pdfjs-dist) works well with Bun. Testing showed 8.1ms average extraction time with identical quality to Python alternatives.
 
-5. **PDF Microservice Deployment**: The Python or Rust PDF microservice adds operational complexity but is essential for MVP quality. Use Docker for consistent deployment.
+5. **Vision Rendering Service (Optional)**: The Python pdfplumber service is only needed for scanned/image PDFs. Most text-based invoices work with unpdf alone.
 
 6. **Rate Limiting**: Implement rate limiting before production to prevent API cost overruns. Consider using Redis for distributed rate limiting.
+
+7. **PyMuPDF License Warning**: PyMuPDF (pymupdf) uses AGPL license which requires open-sourcing your code or purchasing a commercial license. For commercial projects, use unpdf (MIT) or pdfplumber (MIT).
+
+8. **unpdf is PRIMARY (v1.4)**: Testing showed unpdf achieves identical quality to Python alternatives (12/12) while being 8.6x faster. Use unpdf for ALL text-based PDFs, not just simple ones.
 
 ---
 
 ## Table of Contents
 
-1. [Key Updates (v1.2)](#key-updates-v12)
-2. [Executive Summary](#executive-summary)
-3. [Tech Stack Analysis](#tech-stack-analysis)
-4. [MVP Feature Set & Architecture](#mvp-feature-set--architecture)
-5. [Extended Features](#extended-features)
-6. [Technical Implementation Plan](#technical-implementation-plan)
-7. [AI Prompt Engineering](#ai-prompt-engineering)
-8. [Appendix](#appendix)
+1. [Key Updates (v1.4)](#key-updates-v14)
+2. [Key Updates (v1.3)](#key-updates-v13)
+3. [Key Updates (v1.2)](#key-updates-v12)
+4. [Executive Summary](#executive-summary)
+5. [Tech Stack Analysis](#tech-stack-analysis)
+6. [MVP Feature Set & Architecture](#mvp-feature-set--architecture)
+7. [Extended Features](#extended-features)
+8. [Technical Implementation Plan](#technical-implementation-plan)
+9. [AI Prompt Engineering](#ai-prompt-engineering)
+10. [Appendix](#appendix)
 
 ---
 
@@ -123,35 +192,44 @@ InvoLens is an AI-powered invoice management tool designed to help businesses ef
 | **File-based Routing** | Intuitive routing structure |
 | **Latest Version** | SvelteKit 2.x with Svelte 5 (runes reactivity system) |
 
-#### JavaScript Runtime Preference: Bun > Deno > Node.js
+#### JavaScript Runtime Preference: Bun > Deno (native) > Node.js
 
 **Runtime Priority Order:**
 1. **Bun** (preferred) - Use wherever possible
-2. **Deno** (fallback) - Use when Bun has compatibility issues
-3. **Node.js** (avoid) - Only as last resort for legacy dependencies
+2. **Deno** (second choice) - ONLY when using native Deno APIs, NOT the Node.js compatibility layer
+3. **Node.js** (last resort) - Only when Bun and native Deno don't work
+
+**Why this order?** Deno's Node.js compatibility layer (`npm:` specifiers, `node:` built-ins) adds overhead and complexity. If you need Node.js compatibility, Bun provides better Node.js compatibility with less friction. Only use Deno when leveraging its native APIs and ecosystem (Deno.* APIs, deno.land modules, etc.).
 
 #### Why Bun over Node.js?
 
 | Feature | Bun | Node.js |
+|---------|-----|--------|
 | **Speed** | 4x faster startup, 3x faster npm install | Baseline |
 | **Built-in Bundler** | Yes (useful for scripts and small services; SvelteKit still uses Vite) | No |
 | **TypeScript** | Native support, no transpilation needed | Requires ts-node/tsx |
 | **Package Manager** | Built-in, fastest available | npm/yarn/pnpm |
 | **Test Runner** | Built-in with Jest compatibility | Requires Jest/Vitest |
 | **SQLite** | Built-in driver | Requires better-sqlite3 |
+| **Node.js Compat** | Excellent - drop-in replacement for most packages | N/A (is Node.js) |
 
-#### When to Use Deno Instead of Bun
+#### When to Use Deno (Native Mode Only)
 
-Deno serves as the fallback runtime when Bun encounters issues:
+Use Deno ONLY when leveraging its native features, NOT as a Node.js compatibility layer:
 
 | Scenario | Use Deno |
 |----------|----------|
-| **Native npm package incompatibility** | Some native modules may not work with Bun |
-| **Web standard compliance** | Deno has stricter web API compliance |
+| **Native Deno APIs** | Using Deno.* APIs (Deno.serve, Deno.readFile, etc.) |
+| **deno.land modules** | Using modules from deno.land/x or jsr.io |
 | **Security-sensitive scripts** | Deno's permission system is more granular |
-| **Specific library requirements** | If a critical library only works with Deno |
+| **Web standard compliance** | Deno has stricter web API compliance |
 
-**Note**: For InvoLens MVP, Bun should handle all requirements. Deno is documented as a contingency.
+**DO NOT use Deno for:**
+- Running npm packages via `npm:` specifiers (use Bun instead)
+- Using `node:` built-in compatibility (use Bun instead)
+- General Node.js replacement (use Bun instead)
+
+**Note**: For InvoLens MVP, Bun should handle all requirements. Deno is documented only for cases where native Deno features are specifically needed.
 
 **Recommended Frontend Stack:**
 - **Runtime**: Bun 1.3.x
@@ -219,9 +297,9 @@ Deno serves as the fallback runtime when Bun encounters issues:
 - Runtime type checking only (unless using strict mode)
 
 **Best TypeScript Stack (2026):**
-- **Runtime**: Bun 1.3.x (preferred) | Deno 2.x (fallback) | Node.js 22.x (avoid)
+- **Runtime**: Bun 1.3.x (preferred) | Deno 2.x native (second) | Node.js 22.x (last resort)
 - **Framework**: Hono 4.11.x (ultrafast, works great with Bun and Deno)
-- **PDF Libraries**: pdf-parse 2.4.x, pdfjs-dist 5.4.x (fallback/rendering only - primary extraction via microservice)
+- **PDF Libraries**: unpdf 1.4.x (PRIMARY - MIT, 8ms extraction, serverless-ready)
 - **AI Integration**: Vercel AI SDK 6.x with @ai-sdk/openai-compatible 2.x
 
 **Runtime Selection Guide:**
@@ -231,61 +309,65 @@ Can Bun run it? ──Yes──► Use Bun
        No
        │
        ▼
-Can Deno run it? ──Yes──► Use Deno
+Need native Deno features? ──Yes──► Use Deno (native mode)
        │
        No
        │
        ▼
-Use Node.js (document why)
+Use Node.js (document why, last resort)
 ```
 
-**Note**: For MVP, TypeScript PDF libraries serve as fallback only. Primary PDF extraction is handled by a dedicated microservice (Python or Rust) for superior quality.
+**Important:** Do NOT use Deno's Node.js compatibility layer (`npm:` specifiers). If you need npm packages, use Bun which has better Node.js compatibility.
 
-#### **Recommendation: Hybrid Architecture (TypeScript + PDF Microservice)**
+#### **Recommendation: Simplified Architecture with unpdf (UPDATED v1.4)**
 
-For the MVP phase, **PDF extraction quality is critical** for accurate invoice processing. A hybrid architecture provides the best balance:
+Based on comprehensive testing (v1.4), **unpdf provides identical text extraction quality** to Python/Rust alternatives while being faster and simpler:
 
-1. **Main API**: TypeScript with Bun + Hono (best AI SDK ecosystem, fastest development)
-2. **PDF Service**: Dedicated microservice for high-quality PDF processing
-3. **Full-Stack Consistency**: TypeScript for all business logic
-4. **AI Ecosystem**: Best LLM integration libraries (Vercel AI SDK)
-5. **PDF Quality**: Professional-grade extraction from day one
+| Tool | Avg Time | License | Quality | Notes |
+|------|----------|---------|---------|-------|
+| **unpdf (Bun)** | 8.1ms | ✅ MIT | 12/12 | **PRIMARY - No microservice needed** |
+| pdfplumber | 69.8ms | ✅ MIT | 12/12 | Vision rendering fallback only |
+| PyMuPDF | 3.1ms | ⚠️ AGPL | 12/12 | Avoid (license risk) |
 
-**MVP Architecture (Hybrid):**
+**Key Finding:** Table extraction is unreliable across ALL tools (Python, Rust, TypeScript). The optimal strategy is:
+1. **Extract raw text** using unpdf (fast, in-process, MIT license)
+2. **Send raw text to AI** for structured extraction (Kimi K2.5)
+3. **Use Zod schema validation** to ensure extracted data is correct
+
+**MVP Architecture (Simplified):**
 ```
 SvelteKit Frontend
         ↓
 TypeScript Backend (Bun + Hono)
         ↓
 ┌───────────────────┬────────────────────┐
-│  PDF Microservice │   AI Services      │
-│  (Option A or B)  │   (Kimi/Qwen)      │
+│  unpdf (in-proc)  │   AI Services      │
+│  ~8ms extraction  │   (Kimi/Qwen)      │
 └───────────────────┴────────────────────┘
+        ↓ (scanned PDFs only)
+┌───────────────────┐
+│  Vision Fallback  │
+│  (pdfplumber/img) │
+└───────────────────┘
 ```
 
-**PDF Microservice Options (choose one):**
+**Why unpdf is now PRIMARY (not microservice):**
+- **Same quality**: All tools achieved 12/12 on extraction quality tests
+- **Faster**: 8.1ms vs 69.8ms (pdfplumber) - 8.6x faster
+- **Simpler**: No Docker, no microservice, no network calls
+- **Serverless-ready**: Works in Cloudflare Workers, Vercel Edge, etc.
+- **MIT license**: Commercially safe
 
-| Option | Stack | Quality | Performance | Complexity | License |
-|--------|-------|---------|-------------|------------|----------|
-| **A (Recommended)** | Python + pdfplumber | ⭐⭐⭐⭐⭐ | ⭐⭐⭐ | Low | MIT ✅ |
-| **B (Alternative)** | Rust + pdfium-render | ⭐⭐⭐⭐⭐ | ⭐⭐⭐⭐⭐ | Medium | Apache-2.0 ✅ |
+**When to use Python microservice (pdfplumber):**
+- Vision fallback: Rendering PDFs to images for scanned/image PDFs
+- NOT for text extraction (unpdf is faster and equally accurate)
 
-**Option A: Python Microservice (Recommended for MVP)**
-- **pdfplumber** (MIT, 9.6K+ GitHub stars) - Best table extraction for invoices
-- Character-level precision, automatic table detection
-- Mature ecosystem, battle-tested on diverse PDF formats
-- Simpler deployment (Docker + FastAPI/Flask)
+**Legacy: PDF Microservice Options (for vision fallback only)**
 
-**Option B: Rust Microservice (Best for Scale)**
-- **pdfium-render** (Apache-2.0) - Chrome's PDFium engine bindings
-- Same engine rendering PDFs in billions of Chrome installations
-- Superior performance for high-volume processing
-- Excellent for rendering PDFs to images (vision fallback)
-
-**Why NOT pure TypeScript for PDF?**
-- `pdf-parse` and `pdfjs-dist` are adequate for basic extraction but lack sophisticated table detection
-- Invoice line items require precise table parsing that Python/Rust libraries handle better
-- For diverse invoice formats, extraction quality directly impacts AI accuracy
+| Option | Stack | Use Case | License |
+|--------|-------|----------|----------|
+| **A** | Python + pdfplumber | Render to images for vision | MIT ✅ |
+| **B** | Rust + pdfium-render | High-volume image rendering | Apache-2.0 ✅ |
 
 ---
 
@@ -606,35 +688,143 @@ export type AIServices = ReturnType<typeof createAIServices>;
 - Offer a local deployment option for privacy-sensitive customers (not required for MVP).
 - If/when implemented, keep the PDF pipeline and AI adapters behind service boundaries so you can swap cloud vs local without rewriting core logic.
 
-#### PDF robustness strategy (must-have for real invoices)
+#### PDF robustness strategy (UPDATED v1.4)
 
-Invoices vary widely (text PDFs, scanned images, odd encodings). Use a two-path pipeline with fallback:
+Invoices vary widely (text PDFs, scanned images, odd encodings). Based on comprehensive testing, use a **simplified two-tier pipeline**:
 
-1. **Path A (fast/cheap): text extraction**
-   - Extract selectable text from PDF.
-   - If extracted text is “good enough” (heuristics: length, character quality, presence of totals/dates), proceed.
+```
+Tier 1: unpdf (in-process, PRIMARY for ALL text-based PDFs)
+         ↓ (only if scanned/image PDF detected)
+Tier 2: Vision extraction (render to images → AI)
+```
 
-2. **Path B (robust): vision extraction**
-   - Render PDF pages to images.
-   - Run vision-capable extraction when Path A fails or confidence is low.
+**Why two tiers instead of three?**
+- Testing showed ALL tools (unpdf, pdfplumber, PyMuPDF, pypdf, pdfminer) achieve identical text quality (12/12)
+- Table extraction is unreliable across ALL tools - AI parsing is more reliable
+- unpdf is 8.6x faster than pdfplumber (8.1ms vs 69.8ms)
+- No microservice = simpler deployment, lower latency, serverless-compatible
 
-3. **Heuristics & retry**
-   - Route to vision when text extraction is empty/garbled or validation fails.
-   - Support re-processing with a different model or prompt version.
+##### Tier 1: Primary Extraction with unpdf (ALL text-based PDFs)
 
-##### PDF Microservice Implementation
+Use `unpdf` for ALL text-based PDFs (not just "simple" ones):
 
-For MVP, use a dedicated PDF microservice for high-quality extraction. Choose **Option A (Python)** for best table extraction or **Option B (Rust)** for best performance.
+```typescript
+// apps/api/src/lib/pdf/unpdf-extractor.ts
+import { extractText, getDocumentProxy } from 'unpdf';
+
+interface UnpdfResult {
+  text: string;
+  pagesText: string[];
+  pageCount: number;
+  quality: {
+    isGood: boolean;
+    confidence: number;
+    issues: string[];
+  };
+}
+
+export async function extractWithUnpdf(buffer: Buffer): Promise<UnpdfResult> {
+  const pdf = await getDocumentProxy(new Uint8Array(buffer));
+  const { totalPages, text } = await extractText(pdf, { mergePages: false });
+  
+  const pagesText = Array.isArray(text) ? text : [text];
+  const fullText = pagesText.join('\n\n');
+  const quality = assessQuality(fullText);
+  
+  return {
+    text: fullText,
+    pagesText,
+    pageCount: totalPages,
+    quality,
+  };
+}
+
+function assessQuality(text: string): UnpdfResult['quality'] {
+  const issues: string[] = [];
+  
+  const hasMinLength = text.length >= 100;
+  if (!hasMinLength) issues.push('text_too_short');
+  
+  const hasCurrency = /\d+[.,]\d{2}/.test(text);
+  if (!hasCurrency) issues.push('no_currency_patterns');
+  
+  const hasDate = /\d{1,2}[\/\-\.]\d{1,2}[\/\-\.]\d{2,4}/.test(text);
+  if (!hasDate) issues.push('no_date_patterns');
+  
+  const hasKeywords = /invoice|total|amount|due|date|qty|quantity/i.test(text);
+  if (!hasKeywords) issues.push('no_invoice_keywords');
+  
+  // Note: Table extraction is unreliable across all tools - AI parsing handles line items
+  // Quality assessment focuses on whether we have extractable text, not table structure
+  
+  const confidence = [
+    hasMinLength ? 0.30 : 0,
+    hasCurrency ? 0.30 : 0,
+    hasDate ? 0.20 : 0,
+    hasKeywords ? 0.20 : 0,
+  ].reduce((a, b) => a + b, 0);
+  
+  // Text extraction is "good" if we have meaningful content - AI will parse the rest
+  const isGood = hasMinLength && hasCurrency && (hasDate || hasKeywords);
+  
+  return { isGood, confidence, issues };
+}
+```
+
+##### Tier 2: Vision Extraction (Scanned/Image PDFs Only)
+
+When Tier 1 detects a scanned or image-based PDF (no extractable text), use vision:
+
+```typescript
+// apps/api/src/lib/pdf/two-tier-extractor.ts
+import { extractWithUnpdf } from './unpdf-extractor';
+import { renderToImages } from './vision-renderer';
+import { extractWithVision } from './vision-extractor';
+
+export async function extractPDF(buffer: Buffer) {
+  // Tier 1: Extract with unpdf (PRIMARY for all text-based PDFs)
+  const result = await extractWithUnpdf(buffer);
+  
+  // Check if this is a scanned/image PDF (no extractable text)
+  const isScannedPDF = result.text.length < 50 || result.quality.issues.includes('text_too_short');
+  
+  if (!isScannedPDF) {
+    // Text extraction successful - send to AI for structured parsing
+    return {
+      ...result,
+      tier: 1,
+      method: 'unpdf',
+    };
+  }
+  
+  // Tier 2: Vision extraction for scanned PDFs
+  const images = await renderToImages(buffer); // Use pdfplumber service or sharp
+  const visionResult = await extractWithVision(images); // Send to vision-capable AI
+  
+  return {
+    ...visionResult,
+    tier: 2,
+    method: 'vision',
+    reason: 'scanned_pdf_detected',
+  };
+}
+```
+
+**Key insight:** Table extraction is unreliable across ALL tools. Instead of trying to extract tables programmatically, send the raw text to AI (Kimi K2.5) for structured extraction. The AI handles varied invoice formats better than any table extraction library.
+
+##### Vision Rendering Service (for scanned PDFs only)
+
+For rendering scanned PDFs to images, use a lightweight Python service with pdfplumber or pypdf+Pillow:
 
 ---
 
-###### Option A: Python PDF Microservice (Recommended)
+###### Option A: Python Vision Rendering Service (Recommended for scanned PDFs)
 
-**Why pdfplumber?**
+**Why pdfplumber for vision rendering?**
 - MIT license (commercially safe)
-- 9.6K+ GitHub stars, mature and battle-tested
-- Character-level precision with automatic table detection
-- Best-in-class for invoice line item extraction
+- Excellent PDF-to-image rendering via `page.to_image()`
+- Handles complex PDF layouts reliably
+- Note: Table extraction is NOT used - AI parsing is more reliable
 
 **Directory Structure:**
 ```
@@ -648,7 +838,7 @@ services/
 
 **requirements.txt:**
 ```
-fastapi==0.115.0
+fastapi==0.128.0
 uvicorn==0.34.0
 pdfplumber==0.11.9
 Pillow==11.1.0
@@ -894,6 +1084,11 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "3001"]
 - Chrome's battle-tested PDFium engine
 - Superior performance for high-volume processing
 - Excellent image rendering for vision fallback
+
+**Important Limitation:** pdfium-render does not have built-in table extraction like pdfplumber. For invoice processing where line item tables are critical, **Option A (Python) is strongly recommended**. The Rust option is better suited for:
+- High-volume text extraction where tables aren't critical
+- Rendering PDFs to images for vision-based extraction (Tier 3)
+- Performance-critical pipelines where you'll use AI for table understanding anyway
 
 **Directory Structure:**
 ```
@@ -1739,9 +1934,12 @@ Default behavior (Toggle A `ON`): detect invoice boundaries and create **one `in
 
 Boundary signals to use:
 - repeated `Invoice #` / `Invoice Number` / `INV-` patterns
-- presence of `Bill To` / `Ship To` / `Remit To`
-- totals blocks resetting
-- page headers changing
+- `CUSTOMER INVOICE` / `SALES INVOICE` / `TAX INVOICE` headers
+- `ORDER NUMBER` / `ORDER NO` / `FOR ORDER NUMBER` patterns
+- presence of `Bill To` / `Ship To` / `Remit To` / `Sold To`
+- totals blocks resetting (new `TOTAL` / `AMOUNT DUE` / `BALANCE`)
+- page headers changing (different company name, date, or invoice number)
+- `PAGE: 1 OF` pattern (indicates start of new document)
 
 Store segmentation metadata on the invoice:
 - `source_document_id`
@@ -1951,9 +2149,9 @@ export async function chatWithInvoices(
 9. **Explainability UI**
    - For key fields, show the source snippet (and page) that produced the value.
 
-### MVP Architecture
+### MVP Architecture (UPDATED v1.4)
 
-**Note**: PDF quality is critical for MVP. The architecture includes a dedicated PDF microservice for professional-grade extraction.
+**Note**: PDF quality is critical for MVP. The architecture uses a **simplified two-tier PDF extraction strategy** - unpdf for all text-based PDFs, vision fallback only for scanned documents. No microservice needed for text extraction.
 
 ```
 ┌─────────────────────────────────────────────────────────────────────┐
@@ -1971,32 +2169,34 @@ export async function chatWithInvoices(
 │  │  Upload  │ │ Invoice  │ │   Chat   │ │  Export  │ │Analytics │  │
 │  │  Routes  │ │  Routes  │ │  Routes  │ │  Routes  │ │  Routes  │  │
 │  └──────────┘ └──────────┘ └──────────┘ └──────────┘ └──────────┘  │
+│  ┌─────────────────────────────────────────────────────────────┐   │
+│  │              Two-Tier PDF Extraction (v1.4)                  │   │
+│  │  ┌─────────────────────────┐    ┌────────────────────────┐  │   │
+│  │  │ Tier 1: unpdf (PRIMARY) │───▶│ Tier 2: Vision Fallback│  │   │
+│  │  │ ~8ms, in-process, MIT   │    │ (scanned PDFs only)    │  │   │
+│  │  │ ALL text-based PDFs     │    │ pdfplumber → AI vision │  │   │
+│  │  └─────────────────────────┘    └────────────────────────┘  │   │
+│  └─────────────────────────────────────────────────────────────┘   │
 └─────────────────────────────────────────────────────────────────────┘
                                     │
           ┌─────────────────────────┼─────────────────────────┐
           ▼                         ▼                         ▼
 ┌──────────────────┐ ┌────────────────────────────┐ ┌──────────────────┐
-│ PDF Microservice │ │   AI Service (Provider-    │ │   Data Service   │
-│    (Docker)      │ │      Agnostic Layer)       │ │  ┌────────────┐  │
+│ Vision Renderer  │ │   AI Service (Provider-    │ │   Data Service   │
+│ (scanned only)   │ │      Agnostic Layer)       │ │  ┌────────────┐  │
 │  ┌────────────┐  │ │  ┌──────────────────────┐  │ │  │ Kysely     │  │
-│  │ Option A:  │  │ │  │ @ai-sdk/openai-      │  │ │  │   + SQL    │  │
-│  │ Python +   │  │ │  │    compatible        │  │ │  └────────────┘  │
-│  │ pdfplumber │  │ │  └──────────────────────┘  │ │  ┌────────────┐  │
-│  │ (MIT) ✅   │  │ │  ┌────────┐ ┌───────────┐  │ │  │ PostgreSQL │  │
-│  ├────────────┤  │ │  │  Chat  │ │ Embedding │  │ │  │ + pgvector │  │
-│  │ Option B:  │  │ │  │ Client │ │  Client   │  │ │  └────────────┘  │
-│  │ Rust +     │  │ │  └────────┘ └───────────┘  │ │                  │
-│  │ pdfium-    │  │ │  ┌────────┐ ┌───────────┐  │ │                  │
-│  │ render     │  │ │  │Extract │ │ Reranker  │  │ │                  │
-│  │ (Apache) ✅│  │ │  │ Client │ │  Client   │  │ │                  │
-│  └────────────┘  │ │  └────────┘ └───────────┘  │ │                  │
-│  ┌────────────┐  │ └────────────────────────────┘ └──────────────────┘
-│  │ Endpoints: │  │
-│  │ /extract   │  │
-│  │ /render    │  │
-│  │ /tables    │  │
-│  └────────────┘  │
-└──────────────────┘
+│  │ Python +   │  │ │  │ @ai-sdk/openai-      │  │ │  │   + SQL    │  │
+│  │ pdfplumber │  │ │  │    compatible        │  │ │  └────────────┘  │
+│  │ (MIT) ✅   │  │ │  └──────────────────────┘  │ │  ┌────────────┐  │
+│  │ /render    │  │ │  ┌────────┐ ┌───────────┐  │ │  │ PostgreSQL │  │
+│  │ endpoint   │  │ │  │  Chat  │ │ Embedding │  │ │  │ + pgvector │  │
+│  └────────────┘  │ │  │ Client │ │  Client   │  │ │  └────────────┘  │
+│  Optional:       │ │  └────────┘ └───────────┘  │ │                  │
+│  Only needed for │ │  ┌────────┐ ┌───────────┐  │ │                  │
+│  scanned PDFs    │ │  │Extract │ │ Reranker  │  │ │                  │
+│                  │ │  │ Client │ │  Client   │  │ │                  │
+│                  │ │  └────────┘ └───────────┘  │ │                  │
+└──────────────────┘ └────────────────────────────┘ └──────────────────┘
                                     │
                      ┌──────────────┼──────────────┐
                      ▼              ▼              ▼
@@ -2011,19 +2211,50 @@ export async function chatWithInvoices(
                      (OpenAI, Anthropic, Ollama, vLLM, etc.)
 ```
 
-### Data Flow
+### Data Flow (UPDATED v1.4)
 
 ```
-PDF Upload → PDF Processing → AI Extraction → Validation → Storage
-                                   │
-                                   ▼
-                            Embedding Generation
-                                   │
-                                   ▼
-                            Vector Storage (pgvector)
-                                   │
-                                   ▼
-                            Available for Chat/Search
+PDF Upload
+     │
+     ▼
+┌─────────────────────────────────────────────────────────┐
+│              Two-Tier PDF Extraction (v1.4)              │
+│  ┌─────────────────────────────────────────────────┐    │
+│  │ Tier 1: unpdf (PRIMARY - ALL text-based PDFs)   │    │
+│  │   - Text extraction via PDF.js (~8ms)           │    │
+│  │   - Quality assessment (length, patterns)       │    │
+│  │   - If text extracted → send to AI for parsing  │    │
+│  └─────────────────────────────────────────────────┘    │
+│                         │ (scanned/image PDF only)      │
+│                         ▼                               │
+│  ┌─────────────────────────────────────────────────┐    │
+│  │ Tier 2: Vision Extraction (scanned PDFs only)   │    │
+│  │   - Render PDF to images (pdfplumber/pypdf)     │    │
+│  │   - Send to vision-capable AI model             │    │
+│  │   - Handles scanned documents                   │    │
+│  └─────────────────────────────────────────────────┘    │
+└─────────────────────────────────────────────────────────┘
+     │
+     ▼
+AI Extraction (structured data via Zod schema)
+  - Raw text → Kimi K2.5 → structured invoice data
+  - AI handles table parsing (more reliable than libraries)
+     │
+     ▼
+Validation (math reconciliation, required fields)
+     │
+     ▼
+Storage (PostgreSQL + pgvector)
+     │
+     ├──▶ Embedding Generation (async)
+     │         │
+     │         ▼
+     │    Vector Storage (pgvector)
+     │         │
+     │         ▼
+     │    Available for Chat/Search (RAG + Reranking)
+     │
+     └──▶ Available for Export/Analytics
 ```
 
 ---
@@ -2247,7 +2478,7 @@ involens/
 {
   "dependencies": {
     "hono": "^4.11.0",
-    "@hono/zod-validator": "^0.5.0",
+    "@hono/zod-validator": "^0.7.0",
     "kysely": "^0.28.0",
     "postgres": "^3.4.0",
     "ai": "^6.0.0",
@@ -3048,6 +3279,8 @@ Based on analysis of invoice management workflows, here are additional features 
 - [Kimi API Documentation](https://platform.moonshot.cn/docs)
 - [Qwen Models](https://huggingface.co/Qwen)
 - [bits-ui (shadcn-svelte)](https://bits-ui.com/docs)
+- [unpdf - Serverless PDF utilities](https://github.com/unjs/unpdf)
+- [pdfplumber - PDF table extraction](https://github.com/jsvine/pdfplumber)
 
 ### Version History
 
@@ -3055,6 +3288,7 @@ Based on analysis of invoice management workflows, here are additional features 
 |---------|------|---------|
 | 1.0 | Feb 2026 | Initial research document |
 | 1.1 | Feb 2026 | Added provider-agnostic design, reranker support, updated package versions |
+| 1.3 | Feb 2026 | Three-tier PDF extraction (unpdf → microservice → vision), improved invoice boundary detection, package version updates, PyMuPDF license warning, Rust table extraction limitation note |
 
 ---
 
