@@ -95,7 +95,7 @@ involens/
 ## Documentation
 
 - [RESEARCH.md](./RESEARCH.md) - Full technical specification
-- [agents.md](./agents.md) - Agent documentation for AI assistants
+- [AGENTS.md](./AGENTS.md) - Agent documentation for AI assistants
 - [docs/PHASE3-EMAIL-IMPORT.md](./docs/PHASE3-EMAIL-IMPORT.md) - Email import guide
 - [docs/PHASE4-FRONTEND.md](./docs/PHASE4-FRONTEND.md) - Frontend implementation guide
 

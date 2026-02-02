@@ -20,7 +20,7 @@ InvoLens is an AI-powered invoice management tool for:
 | Database | PostgreSQL 17 + pgvector | Via Docker |
 | ORM | Kysely | Type-safe SQL |
 | PDF Extraction | unpdf + pdfjs-dist | ~8ms extraction |
-| AI SDK | Vercel AI SDK 6.x | OpenAI-compatible |
+| AI SDK | Vercel AI SDK 6.x | OpenAI-compatible providers |
 
 ## AI Providers (Tested & Working)
 
@@ -147,7 +147,11 @@ cd apps/api && bun run src/test-full-flow.ts
 
 ### 5. Reranker Rate Limiting
 **Issue**: Novita reranker returns 429 or times out
-**Solution**: RAG service has fallback to use vector search results without reranking
+**Solution**: RAG service has fallback to use vector search results without reranking. The reranker client has a 10s timeout with `AbortController` to fail fast.
+
+### 6. RAG Timeouts
+**Issue**: RAG retrieval or chat generation can hang
+**Solution**: Configurable timeouts via `RETRIEVAL_TIMEOUT_MS` (default: 30000) and `CHAT_TIMEOUT_MS` (default: 60000) environment variables
 
 ## Implementation Status
 
@@ -217,6 +221,10 @@ RERANK_MODEL=qwen/qwen3-reranker-8b
 # Storage
 STORAGE_TYPE=local
 STORAGE_PATH=./uploads
+
+# Timeouts (optional)
+RETRIEVAL_TIMEOUT_MS=30000
+CHAT_TIMEOUT_MS=60000
 ```
 
 ## Testing
@@ -236,3 +244,5 @@ Sample invoices available in `EXAMPLE-INVOICES/`:
 4. **Check Zod schema** - Nullable vs optional fields matter
 5. **Database changes** - Create new migration, don't modify existing ones
 6. **Docker required** - PostgreSQL runs in Docker, ensure daemon is running
+7. **Reranker unreliable** - Novita reranker often times out; the fallback to vector search works well
+8. **Check RAG logs** - Debug logging shows timing for each RAG step (embedding, search, rerank)
