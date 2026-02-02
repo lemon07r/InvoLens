@@ -1,4 +1,5 @@
 import { extractWithUnpdf, isScannedPDF } from './unpdf-extractor';
+import { renderPdfToImages, type RenderResult } from './vision-renderer';
 
 interface ExtractionResult {
   text: string;
@@ -12,6 +13,10 @@ interface ExtractionResult {
     issues: string[];
   };
   reason?: string;
+  /** Base64-encoded PNG images for vision AI (only present when method='vision') */
+  visionImages?: string[];
+  /** Render timing in ms (only present when method='vision') */
+  visionRenderTimeMs?: number;
 }
 
 export async function extractPDF(buffer: Buffer): Promise<ExtractionResult> {
@@ -30,32 +35,42 @@ export async function extractPDF(buffer: Buffer): Promise<ExtractionResult> {
   }
   
   // Tier 2: Vision extraction for scanned PDFs
-  // Check if vision service is available
-  const visionUrl = process.env.PDF_VISION_URL;
-  if (!visionUrl) {
+  // Check if vision is enabled (defaults to true - no external service needed)
+  const visionEnabled = process.env.PDF_VISION_ENABLED !== 'false';
+  if (!visionEnabled) {
     // Return what we have with a warning
     return {
       ...result,
       tier: 1,
       method: 'unpdf',
-      reason: 'scanned_pdf_detected_no_vision_service',
+      reason: 'scanned_pdf_detected_vision_disabled',
     };
   }
   
   try {
-    const images = await renderToImages(buffer, visionUrl);
-    // For now, return the images info - actual vision extraction would happen in the service layer
+    // Use built-in TypeScript vision renderer (no external service needed)
+    const dpi = parseInt(process.env.PDF_VISION_DPI || '150', 10);
+    const maxPages = process.env.PDF_VISION_MAX_PAGES 
+      ? parseInt(process.env.PDF_VISION_MAX_PAGES, 10) 
+      : undefined;
+    
+    const renderResult = await renderPdfToImages(buffer, { dpi, maxPages });
+    
+    console.log(`[PDF] Vision rendered ${renderResult.pageCount} pages in ${renderResult.renderTimeMs.toFixed(0)}ms`);
+    
     return {
-      text: result.text, // Keep whatever text we got
+      text: result.text, // Keep whatever text we got from unpdf
       pagesText: result.pagesText,
       pageCount: result.pageCount,
       tier: 2,
       method: 'vision',
       quality: result.quality,
       reason: 'scanned_pdf_detected',
+      visionImages: renderResult.images,
+      visionRenderTimeMs: renderResult.renderTimeMs,
     };
   } catch (error) {
-    console.error('Vision rendering failed:', error);
+    console.error('[PDF] Vision rendering failed:', error);
     // Fallback to whatever unpdf extracted
     return {
       ...result,
@@ -66,19 +81,6 @@ export async function extractPDF(buffer: Buffer): Promise<ExtractionResult> {
   }
 }
 
-async function renderToImages(buffer: Buffer, visionUrl: string): Promise<string[]> {
-  const response = await fetch(`${visionUrl}/render`, {
-    method: 'POST',
-    body: new Uint8Array(buffer),
-    headers: { 'Content-Type': 'application/pdf' },
-  });
-  
-  if (!response.ok) {
-    throw new Error(`Vision service error: ${response.status}`);
-  }
-  
-  const data = await response.json() as { images: string[] };
-  return data.images; // base64 encoded PNGs
-}
-
 export { extractWithUnpdf, isScannedPDF } from './unpdf-extractor';
+export { renderPdfToImages, renderSinglePage, getPdfPageCount } from './vision-renderer';
+export type { RenderResult, RenderOptions } from './vision-renderer';

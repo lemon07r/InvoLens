@@ -20,6 +20,7 @@ InvoLens is an AI-powered invoice management tool for:
 | Database | PostgreSQL 17 + pgvector | Via Docker |
 | ORM | Kysely | Type-safe SQL |
 | PDF Extraction | unpdf + pdfjs-dist | ~8ms extraction |
+| PDF Vision | pdf-to-img | ~50ms/page for scanned PDFs |
 | AI SDK | Vercel AI SDK 6.x | OpenAI-compatible providers |
 
 ## AI Providers (Tested & Working)
@@ -65,11 +66,23 @@ involens/
 │   │   │       ├── pdf/        # PDF extraction
 │   │   │       └── storage/    # File storage
 │   │   └── .env                # Environment variables
-│   └── web/                    # SvelteKit frontend (NOT IMPLEMENTED)
+│   └── web/                    # SvelteKit frontend (IMPLEMENTED)
+│       ├── src/
+│       │   ├── lib/
+│       │   │   ├── api/        # API client
+│       │   │   ├── components/ # UI components
+│       │   │   └── utils.ts    # Utility functions
+│       │   └── routes/
+│       │       ├── +page.svelte        # Dashboard
+│       │       ├── upload/             # Upload page
+│       │       ├── invoices/           # Invoice list + detail
+│       │       ├── chat/               # Chat interface
+│       │       └── export/             # Export page
+│       └── .env                # Frontend environment
 ├── packages/
 │   └── shared/                 # Shared types/schemas (IMPLEMENTED)
 ├── services/
-│   └── pdf-vision/             # Python vision service (IMPLEMENTED, optional)
+│   └── pdf-vision/             # Python vision service (DEPRECATED - use TypeScript)
 ├── docker-compose.yml          # PostgreSQL + pgvector
 └── RESEARCH.md                 # Full technical specification
 ```
@@ -83,6 +96,7 @@ involens/
 | `apps/api/src/services/rag.service.ts` | RAG/chat with citations |
 | `apps/api/src/lib/ai/extraction.ts` | AI extraction with field normalization |
 | `apps/api/src/lib/pdf/extractor.ts` | Two-tier PDF extraction |
+| `apps/api/src/lib/pdf/vision-renderer.ts` | PDF-to-image for vision AI (replaces Python service) |
 | `packages/shared/src/schemas/invoice.ts` | Zod schemas + validation |
 | `apps/api/src/db/migrations/001_initial.ts` | Database schema |
 
@@ -117,14 +131,23 @@ docker compose up -d db
 # Run migrations
 cd apps/api && bun run db:migrate
 
-# Start API server
+# Start API server (port 3000)
 cd apps/api && bun run dev
+
+# Start frontend (port 5173)
+cd apps/web && bun run dev
+
+# Start both (from root)
+bun run dev
 
 # Test providers
 cd apps/api && bun run src/test-providers.ts
 
 # Test extraction
 cd apps/api && bun run src/test-full-flow.ts
+
+# Type check frontend
+cd apps/web && bun run check
 ```
 
 ## Known Issues & Solutions
@@ -168,26 +191,27 @@ cd apps/api && bun run src/test-full-flow.ts
 - [x] AI structured extraction
 - [x] Zod validation + math reconciliation
 - [x] Chunking for RAG
-- [ ] Vision fallback for scanned PDFs - PARTIAL (service exists, not integrated)
+- [x] Vision fallback for scanned PDFs - TypeScript implementation (pdf-to-img)
 
 ### Phase 2 - Search + Chat ✅
 - [x] Embedding generation
 - [x] pgvector retrieval
 - [x] Reranking (with fallback)
 - [x] Chat endpoint with citations
-- [ ] Frontend chat UI - NOT IMPLEMENTED
+- [x] Frontend chat UI
 
 ### Phase 3 - Email Import ❌
 - [ ] IMAP client
 - [ ] Gmail integration
 - [ ] Outlook integration
 
-### Phase 4 - Frontend ❌
-- [ ] SvelteKit setup
-- [ ] Upload UI
-- [ ] Invoice list/detail views
-- [ ] Chat interface
-- [ ] Export functionality
+### Phase 4 - Frontend ✅
+- [x] SvelteKit setup (Svelte 5 + Tailwind CSS v4)
+- [x] Upload UI (drag-and-drop, progress, results)
+- [x] Invoice list/detail views (pagination, filtering, line items)
+- [x] Chat interface (with citations and source links)
+- [x] Export functionality (field selection, date filters, CSV download)
+- [x] Dashboard (stats, recent invoices, health status)
 
 ## Environment Variables
 
@@ -225,6 +249,11 @@ STORAGE_PATH=./uploads
 # Timeouts (optional)
 RETRIEVAL_TIMEOUT_MS=30000
 CHAT_TIMEOUT_MS=60000
+
+# PDF Vision (optional - defaults shown)
+PDF_VISION_ENABLED=true
+PDF_VISION_DPI=150
+PDF_VISION_MAX_PAGES=  # empty = no limit
 ```
 
 ## Testing
@@ -238,6 +267,7 @@ Sample invoices available in `EXAMPLE-INVOICES/`:
 
 ## Tips for Future Agents
 
+### Backend
 1. **Always check RESEARCH.md** - Contains full technical specification
 2. **Test AI providers first** - Run `test-providers.ts` before making changes
 3. **Use the extraction helper** - `extractInvoiceWithAI()` handles field normalization
@@ -246,3 +276,12 @@ Sample invoices available in `EXAMPLE-INVOICES/`:
 6. **Docker required** - PostgreSQL runs in Docker, ensure daemon is running
 7. **Reranker unreliable** - Novita reranker often times out; the fallback to vector search works well
 8. **Check RAG logs** - Debug logging shows timing for each RAG step (embedding, search, rerank)
+9. **PDF Vision is built-in** - No Python service needed; `pdf-to-img` renders PDFs to images at ~50ms/page
+
+### Frontend
+10. **Svelte 5 runes** - Uses `$state`, `$effect`, `$props` (not Svelte 4 stores)
+11. **Tailwind CSS v4** - Uses `@theme` directive and `@plugin` for plugins (not tailwind.config.js)
+12. **Type narrowing** - Use `{@const}` in templates for TypeScript narrowing with `$state` variables
+13. **API client** - All API calls go through `$lib/api/client.ts` with typed responses
+14. **Components** - UI components in `$lib/components/ui/`, use snippets for children
+15. **Environment** - Set `PUBLIC_API_URL` in `apps/web/.env` for API endpoint
