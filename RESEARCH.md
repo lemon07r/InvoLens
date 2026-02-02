@@ -1,8 +1,5 @@
 # InvoLens - Invoice Management Tool Technical Specification
 
-> **Last Updated:** February 2026  
-> **Project Status:** Ready for Development
-
 ---
 
 ## Executive Summary
@@ -29,6 +26,7 @@ InvoLens is an AI-powered invoice management tool for ingesting invoices (PDF/em
 - **Provider-agnostic AI**: no hard dependency on a single model vendor.
 - **Low operational overhead**: single DB (Postgres) + optional microservice only where strictly necessary.
 - **Security first**: invoices are sensitive; enforce encryption, least privilege, and auditability from day 1.
+- **Graceful degradation**: system should remain functional (with reduced features) if AI services are unavailable.
 
 ---
 
@@ -98,12 +96,12 @@ API layer with request validation and type-safe DB access.
 
 Use an OpenAI-compatible client layer (Vercel AI SDK + OpenAI-compatible adapter) to keep model providers swappable.
 
-**Initial Target Models:**
-- **Chat/Extraction**: Kimi K2.5 (OpenAI-compatible)
-- **Embeddings**: Qwen3-Embedding-8B
-- **Reranking**: Qwen3-Reranker-8B
+**Initial Target Models (Recommended):**
+- **Chat/Extraction**: Kimi K2.5 (OpenAI-compatible, excellent cost/quality ratio)
+- **Embeddings**: Qwen3-Embedding-8B (4096 dims, self-hosted or via API)
+- **Reranking**: Qwen3-Reranker-8B (self-hosted or via API)
 
-Four separate configurable endpoints allow swapping any provider.
+Four separate configurable endpoints allow swapping any provider without code changes.
 
 **AI correctness strategy (highly recommended):**
 - Persist:
@@ -185,9 +183,11 @@ This keeps ops simple (no Redis required for MVP) while still enabling retries a
 - Two-tier extraction (unpdf → vision fallback)
 
 **Upload constraints (recommended defaults):**
-- Max file size (e.g., 20–50MB)
+- Max file size: 25MB (configurable via `MAX_UPLOAD_SIZE_MB` env var)
 - Allowed types: `application/pdf`
 - Virus scanning hook (post-MVP) or at least MIME sniffing + PDF header check
+- Rate limiting: 10 uploads/minute per user (prevent abuse)
+- Validate PDF magic bytes (`%PDF-`) before processing
 
 ### 2. AI-Powered Data Extraction
 - Invoice number, dates, supplier details
@@ -310,7 +310,11 @@ CREATE TABLE invoices (
   summary TEXT,
   invoice_date DATE,
   due_date DATE,
-  created_at TIMESTAMPTZ DEFAULT NOW()
+  -- Denormalized monetary fields for efficient queries and reporting
+  total_amount NUMERIC(12,2),
+  currency CHAR(3),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 CREATE TABLE invoice_chunks (
@@ -318,7 +322,9 @@ CREATE TABLE invoice_chunks (
   invoice_id UUID NOT NULL REFERENCES invoices(id),
   page INT,
   chunk_index INT NOT NULL,
+  chunk_type TEXT NOT NULL DEFAULT 'page_text', -- 'page_text', 'header', 'totals', 'line_items_group'
   chunk_text TEXT NOT NULL,
+  token_count INT, -- Useful for context window management
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -327,8 +333,9 @@ CREATE TABLE invoice_embeddings (
   chunk_id UUID NOT NULL REFERENCES invoice_chunks(id),
   embedding_model TEXT NOT NULL,
   -- IMPORTANT: vector dimensions MUST match the configured embedding model.
+  -- Qwen3-Embedding-8B uses 4096 dimensions
   -- If you may switch models/dims, consider a separate table per dimension or enforce a single standard.
-  embedding vector(4096) NOT NULL,
+  embedding vector(4096) NOT NULL, -- Qwen3-Embedding-8B dimensions
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -336,6 +343,8 @@ CREATE TABLE invoice_embeddings (
 CREATE INDEX invoice_embeddings_hnsw ON invoice_embeddings 
   USING hnsw (embedding vector_cosine_ops) WITH (m = 16, ef_construction = 128);
 CREATE INDEX invoices_workspace_date_idx ON invoices (workspace_id, invoice_date);
+CREATE INDEX invoices_workspace_status_idx ON invoices (workspace_id, status);
+CREATE INDEX invoices_workspace_total_idx ON invoices (workspace_id, total_amount) WHERE total_amount IS NOT NULL;
 
 -- Multi-tenant performance helpers
 CREATE INDEX invoice_chunks_invoice_id_idx ON invoice_chunks (invoice_id);
@@ -356,20 +365,22 @@ CREATE UNIQUE INDEX invoices_workspace_supplier_invoice_number_uidx
 # Database
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/involens
 
-# Chat / Q&A (Kimi K2.5)
+# Chat / Q&A (OpenAI-compatible endpoint)
+# Options: OpenAI (api.openai.com), Anthropic (via proxy), Azure OpenAI, Kimi, etc.
 CHAT_BASE_URL=https://api.moonshot.cn/v1
 CHAT_API_KEY=your-key
 CHAT_MODEL=kimi-k2.5
 
-# Extraction (can be same as chat)
+# Extraction (can be same as chat, or use a specialized model)
 EXTRACTION_BASE_URL=https://api.moonshot.cn/v1
 EXTRACTION_API_KEY=your-key
 EXTRACTION_MODEL=kimi-k2.5
 
-# Embeddings (Qwen3-Embedding-8B)
-EMBEDDING_BASE_URL=https://your-provider/v1
+# Embeddings
+# Qwen3-Embedding-8B (4096 dimensions)
+EMBEDDING_BASE_URL=https://your-qwen3-endpoint/v1
 EMBEDDING_API_KEY=your-key
-EMBEDDING_MODEL=Qwen3-Embedding-8B
+EMBEDDING_MODEL=qwen3-embedding-8b
 EMBEDDING_DIMS=4096
 
 # Optional background jobs
@@ -378,10 +389,11 @@ EMBEDDING_DIMS=4096
 # Optional PDF vision service
 PDF_VISION_URL=http://localhost:3001
 
-# Reranking (Qwen3-Reranker-8B)
-RERANK_BASE_URL=https://your-provider/v1
+# Reranking
+# Qwen3-Reranker-8B
+RERANK_BASE_URL=https://your-qwen3-endpoint/v1
 RERANK_API_KEY=your-key
-RERANK_MODEL=Qwen3-Reranker-8B
+RERANK_MODEL=qwen3-reranker-8b
 
 # Storage
 STORAGE_TYPE=local
@@ -419,6 +431,7 @@ involens/
 │   │   │   │   ├── stores/
 │   │   │   │   └── api/
 │   │   │   └── routes/
+│   │   ├── Dockerfile
 │   │   └── package.json
 │   │
 │   └── api/                    # Hono backend
@@ -426,15 +439,21 @@ involens/
 │       │   ├── routes/
 │       │   ├── services/
 │       │   ├── db/
+│       │   │   ├── migrations/
+│       │   │   ├── schema.ts
+│       │   │   └── index.ts
+│       │   ├── jobs/           # Background job handlers
 │       │   └── lib/
 │       │       ├── ai/
 │       │       │   ├── clients/
 │       │       │   └── prompts.ts
 │       │       ├── pdf/
-│       │       └── email/
-│       │           ├── imap-client.ts
-│       │           ├── gmail-client.ts
-│       │           └── outlook-client.ts
+│       │       ├── email/
+│       │       │   ├── imap-client.ts
+│       │       │   ├── gmail-client.ts
+│       │       │   └── outlook-client.ts
+│       │       └── storage/    # File storage abstraction
+│       ├── Dockerfile
 │       └── package.json
 │
 ├── services/
@@ -449,7 +468,12 @@ involens/
 │           ├── types/
 │           └── schemas/
 │
+├── tests/                      # E2E and integration tests
+│   ├── fixtures/               # Sample invoices for testing
+│   └── e2e/
+│
 ├── docker-compose.yml
+├── turbo.json                  # Turborepo config
 └── package.json
 ```
 
@@ -475,7 +499,7 @@ involens/
 
 1. **Query understanding** - Extract filters (supplier, date range, invoice number)
 2. **Vector search** - Top 50 candidates from pgvector
-3. **Rerank** - Use Qwen3-Reranker to get top 8-12
+3. **Rerank** - Use configured reranker (Qwen3-Reranker-8B) to get top 8-12
 4. **Answer with citations** - Require citations for any invoice-specific claims
 
 **PII safety:**
@@ -484,10 +508,12 @@ involens/
 
 ### Chunking Strategy
 
-- `page_text` - Full page text for broad recall
-- `header` - Vendor/buyer blocks, identifiers
-- `totals` - Subtotal, tax, total (keep small for precise citations)
-- `line_items_group` - 10-20 rows per chunk with header repeated
+- `page_text` - Full page text for broad recall (max ~1500 tokens)
+- `header` - Vendor/buyer blocks, identifiers (~200-400 tokens)
+- `totals` - Subtotal, tax, total (keep small for precise citations, ~100-200 tokens)
+- `line_items_group` - 10-20 rows per chunk with header repeated (~500-800 tokens)
+
+**Overlap strategy**: Include 1-2 sentences of overlap between chunks for context continuity.
 
 ### Bundle PDF Handling
 
@@ -502,26 +528,45 @@ Detect invoice boundaries using:
 ## API Endpoints
 
 ```
+# Authentication (if using better-auth, these are auto-generated)
+POST   /api/auth/signup         # Register new user
+POST   /api/auth/signin         # Login
+POST   /api/auth/signout        # Logout
+GET    /api/auth/session        # Get current session
+
+# Invoices
 POST   /api/upload              # Upload PDF(s)
-GET    /api/invoices            # List invoices (paginated)
-GET    /api/invoices/:id        # Get single invoice
-PATCH  /api/invoices/:id        # Update invoice
-DELETE /api/invoices/:id        # Delete invoice
+GET    /api/invoices            # List invoices (paginated, filterable)
+GET    /api/invoices/:id        # Get single invoice with extracted data
+PATCH  /api/invoices/:id        # Update invoice (edit extracted fields)
+DELETE /api/invoices/:id        # Soft delete invoice
+POST   /api/invoices/:id/reprocess  # Re-run AI extraction
 
-POST   /api/chat                # Send chat message (streaming)
-GET    /api/chat/history        # Get chat history
+# Chat / RAG
+POST   /api/chat                # Send chat message (streaming SSE)
+GET    /api/chat/history        # Get chat history (paginated)
+DELETE /api/chat/history        # Clear chat history
 
-POST   /api/export              # Generate CSV export
+# Export
+POST   /api/export              # Generate CSV export (async job)
 GET    /api/export/:id          # Download export file
+GET    /api/export              # List recent exports
 
-GET    /api/analytics/summary   # Summary statistics
-GET    /api/analytics/trends    # Spending trends
+# Analytics
+GET    /api/analytics/summary   # Summary statistics (totals, counts)
+GET    /api/analytics/trends    # Spending trends (time series)
+GET    /api/analytics/suppliers # Top suppliers by spend
 
+# Email Integration
 POST   /api/email/connect       # Connect email account (IMAP/Gmail/Outlook)
 GET    /api/email/accounts      # List connected accounts
 DELETE /api/email/accounts/:id  # Disconnect account
-POST   /api/email/fetch         # Fetch invoices from email
+POST   /api/email/fetch         # Fetch invoices from email (async job)
 GET    /api/email/status        # Get fetch job status
+
+# Health & System
+GET    /api/health              # Health check (DB, AI services)
+GET    /api/health/ready        # Readiness probe for k8s
 ```
 
 ### Auth & Multi-Tenancy (Recommended)
@@ -529,8 +574,12 @@ GET    /api/email/status        # Get fetch job status
 This spec assumes `workspace_id` everywhere. Pick one approach early:
 
 - **Simplest (MVP):** email/password + session cookies (server-side sessions in Postgres)
+  - Recommended: `better-auth` (TypeScript-native, Hono adapter, built-in Kysely support)
+  - Alternative: `lucia` (lightweight, database-agnostic)
 - **SaaS-ready:** OAuth (Google/Microsoft) + magic links
+  - `better-auth` supports OAuth providers out of the box
 - **B2B-ready:** SSO/SAML (post-MVP)
+  - Consider `@boxyhq/saml-jackson` for SAML support
 
 Regardless of auth choice:
 - enforce `workspace_id` on every query
@@ -551,15 +600,89 @@ Regardless of auth choice:
 | Audit Trail | P3 |
 | Approval Workflows | P3 |
 | Accounting Integration | P4 |
+| Mobile-responsive UI | P2 |
+| Webhook notifications | P3 |
+| API rate limiting dashboard | P3 |
+| Batch upload (ZIP files) | P2 |
+| Invoice templates/rules | P3 |
+| OCR confidence display | P2 |
+
+---
+
+## Security Considerations
+
+### Data Protection
+- **Encryption at rest**: Enable PostgreSQL TDE or use encrypted volumes
+- **Encryption in transit**: TLS 1.3 for all connections (API, DB, AI services)
+- **PII handling**: Invoice data contains sensitive info (addresses, bank details, tax IDs)
+  - Implement field-level access controls
+  - Redact PII in logs and error messages
+  - Consider data retention policies (auto-delete after X years)
+
+### Authentication & Authorization
+- Use secure session management (HttpOnly, Secure, SameSite cookies)
+- Implement CSRF protection for state-changing operations
+- Rate limit authentication endpoints (prevent brute force)
+- Consider 2FA for high-value workspaces (post-MVP)
+
+### API Security
+- Validate all inputs with Zod schemas
+- Sanitize file uploads (check magic bytes, not just extension)
+- Implement request size limits
+- Use parameterized queries (Kysely handles this)
+- Add security headers (CSP, X-Frame-Options, etc.)
+
+### Audit Logging
+- Log all data access and modifications
+- Include: user_id, action, resource_id, timestamp, IP address
+- Store audit logs separately from application data
+- Retain for compliance requirements (typically 7 years for financial data)
+
+---
+
+## Testing Strategy
+
+### Unit Tests
+- PDF extraction quality assessment
+- Zod schema validation
+- Math reconciliation logic
+- Chunking algorithms
+
+### Integration Tests
+- AI extraction with sample invoices (mock AI responses for CI)
+- Database operations (use test containers)
+- Email client connections (mock IMAP server)
+
+### E2E Tests
+- Upload → Extract → Review → Export flow
+- Chat with citations
+- Email import flow
+
+### Test Data
+- Maintain a corpus of sample invoices covering:
+  - Different formats (itemized, summary, multi-page)
+  - Different languages (EN, DE, FR, ES at minimum)
+  - Edge cases (credits, partial payments, multiple tax rates)
+  - Scanned/image PDFs for vision fallback testing
+
+### Performance Benchmarks
+- PDF extraction: < 100ms for text-based, < 5s for vision
+- AI extraction: < 10s per invoice
+- Vector search: < 200ms for 10k invoices
+- Chat response: < 3s including retrieval
+- Upload + full processing: < 15s end-to-end
+- CSV export (1000 invoices): < 5s
 
 ---
 
 ## Delivery Plan (Recommended)
 
 ### Phase 0 — Foundations (1–2 days)
-- Monorepo wiring, env management, basic CI
-- Postgres + migrations
+- Monorepo wiring (`turborepo` or `nx`), env management (`.env` + validation)
+- Basic CI (GitHub Actions: lint, typecheck, test)
+- Postgres + migrations (Kysely migrator)
 - File storage abstraction (local + S3-compatible)
+- Authentication setup (`better-auth`)
 
 ### Phase 1 — Ingestion + Extraction (3–7 days)
 - Upload PDFs → store document
@@ -581,6 +704,8 @@ Regardless of auth choice:
 - Observability (Sentry + structured logs)
 - Rate limiting + abuse protection
 - Performance tuning + backfills
+- Automated backup strategy for Postgres
+- Load testing with realistic invoice volumes
 
 ---
 
@@ -720,7 +845,9 @@ export function createRerankerClient(config: RerankerClientConfig) {
 
       if (!response.ok) {
         const error = await response.text();
-        throw new Error(`Rerank failed: ${response.status} - ${error}`);
+        // Don't expose internal error details to callers
+        console.error(`Rerank failed: ${response.status} - ${error}`);
+        throw new Error(`Reranking service unavailable (status: ${response.status})`);
       }
 
       const data = await response.json();
@@ -915,23 +1042,37 @@ export const supplierSchema = z.object({
   taxId: z.string().optional().describe('Tax ID / VAT number'),
 });
 
+export const buyerSchema = z.object({
+  name: z.string().optional().describe('Buyer/customer company name'),
+  address: z.string().optional().describe('Billing address'),
+  email: z.string().email().optional().describe('Contact email'),
+  taxId: z.string().optional().describe('Buyer tax ID / VAT number'),
+});
+
 export const invoiceExtractionSchema = z.object({
   invoiceNumber: z.string().nullable().describe('Invoice number/ID'),
+  purchaseOrderNumber: z.string().nullable().optional().describe('PO number if referenced'),
   date: z.string().nullable().describe('Invoice date (YYYY-MM-DD)'),
   dueDate: z.string().nullable().describe('Due date (YYYY-MM-DD)'),
   
   supplier: supplierSchema,
+  buyer: buyerSchema.optional().describe('Buyer/customer details if present'),
   
   lineItems: z.array(lineItemSchema).describe('List of line items'),
   
   subtotal: z.number().nullable().describe('Subtotal before tax'),
-  taxRate: z.number().optional().describe('Tax rate as decimal'),
+  taxRate: z.number().optional().describe('Tax rate as decimal (0.20 for 20%)'),
   taxAmount: z.number().nullable().describe('Total tax amount'),
-  discount: z.number().optional().describe('Discount amount'),
+  discount: z.number().optional().describe('Discount amount (positive number)'),
+  shippingAmount: z.number().optional().describe('Shipping/freight charges'),
   total: z.number().describe('Grand total'),
+  amountDue: z.number().optional().describe('Amount due (if different from total, e.g., partial payment)'),
   
   currency: z.string().length(3).describe('ISO 4217 currency code'),
-  paymentTerms: z.string().optional().describe('Payment terms'),
+  paymentTerms: z.string().optional().describe('Payment terms (Net 30, etc.)'),
+  paymentMethod: z.string().optional().describe('Accepted payment methods'),
+  bankDetails: z.string().optional().describe('Bank account details for payment'),
+  notes: z.string().optional().describe('Additional notes or comments'),
 });
 
 export type ExtractedInvoiceData = z.infer<typeof invoiceExtractionSchema>;
@@ -942,8 +1083,12 @@ export function validateExtractedInvoice(data: ExtractedInvoiceData) {
   
   // Math reconciliation
   const lineItemsTotal = data.lineItems.reduce((sum, item) => sum + (item.total || 0), 0);
-  const calculatedTotal = lineItemsTotal + (data.taxAmount || 0) - (data.discount || 0);
-  const tolerance = 0.02;
+  const calculatedTotal = 
+    lineItemsTotal 
+    + (data.taxAmount || 0) 
+    - (data.discount || 0) 
+    + (data.shippingAmount || 0);
+  const tolerance = 0.02; // Allow 2 cents tolerance for rounding
   const mathReconciled = Math.abs(calculatedTotal - data.total) <= tolerance;
   
   if (!mathReconciled) {
@@ -1020,7 +1165,7 @@ export async function retrieveWithReranking(
 
   if (candidates.length === 0) return [];
 
-  // Step 3: Rerank with Qwen3-Reranker
+  // Step 3: Rerank with Qwen3-Reranker-8B
   const reranked = await aiServices.reranker.rerank(
     query,
     candidates.map(c => c.text),
@@ -1074,8 +1219,17 @@ RULES:
 1. Extract ONLY information explicitly present in the invoice
 2. Use null for any field that cannot be determined
 3. For amounts, extract exact numbers without currency symbols
-4. Dates should be in YYYY-MM-DD format
-5. Be conservative - if uncertain, mark confidence as low
+4. Dates should be in YYYY-MM-DD format (convert from any format)
+5. Be conservative - if uncertain, use null rather than guessing
+6. For line items, preserve the original description text exactly
+7. Currency should be ISO 4217 code (USD, EUR, GBP, etc.)
+8. Tax ID formats vary by country - extract as-is without validation
+
+COMMON EDGE CASES:
+- Multiple tax rates: sum all taxes into taxAmount, note rates in metadata
+- Discounts: extract as positive number (will be subtracted)
+- Credits/refunds: use negative total
+- Missing invoice number: use null, not "N/A" or similar
 
 Return valid JSON matching the ExtractedInvoiceData schema.`;
 
@@ -1184,6 +1338,35 @@ services:
       timeout: 5s
       retries: 5
 
+  api:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    ports:
+      - "3000:3000"
+    environment:
+      - DATABASE_URL=postgresql://postgres:postgres@db:5432/involens
+      - PDF_VISION_URL=http://pdf-vision:3001
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      - PUBLIC_API_URL=http://api:3000
+    depends_on:
+      - api
+
   pdf-vision:
     build: ./services/pdf-vision
     ports:
@@ -1203,9 +1386,12 @@ volumes:
 Keep dependencies minimal; prefer adding packages only when a concrete feature requires them.
 
 Suggested core deps (names only):
-- Frontend: `@sveltejs/kit`, `svelte`, `tailwindcss`, `bits-ui`
+- Frontend: `@sveltejs/kit`, `svelte`, `tailwindcss`, `bits-ui`, `lucide-svelte` (icons)
 - Backend: `hono`, `@hono/zod-validator`, `kysely`, `postgres`, `zod`, `unpdf`, `pdfjs-dist`, `ai`, `@ai-sdk/openai-compatible`
+- Auth: `better-auth` (recommended) or `lucia`
 - Email: `imapflow`, `postal-mime`, `@googleapis/gmail`, `@microsoft/microsoft-graph-client`
+- Jobs: `graphile-worker` (recommended) or `pg-boss`
+- Observability: `@sentry/bun`, `pino` (structured logging)
 
 ### Email Integration (Bun-Optimized)
 
