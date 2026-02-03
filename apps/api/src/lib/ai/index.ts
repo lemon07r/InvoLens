@@ -37,11 +37,13 @@ export function createAIServices(): AIServices {
   const chatBaseURL = process.env.CHAT_BASE_URL || 'https://ai.nahcrof.com/v1';
   const chatApiKey = process.env.CHAT_API_KEY || process.env.NAHCROF_API_KEY || '';
   const chatModel = process.env.CHAT_MODEL || 'kimi-k2.5';
+  const chatJsonMode = process.env.CHAT_JSON_MODE === 'true';
 
   const chat = createChatClient({
     baseURL: chatBaseURL,
     apiKey: chatApiKey,
     model: chatModel,
+    jsonMode: chatJsonMode,
   });
 
   // Extraction can use same or different endpoint
@@ -49,15 +51,20 @@ export function createAIServices(): AIServices {
   const extractionBaseURL = process.env.EXTRACTION_BASE_URL || chatBaseURL;
   const extractionApiKey = process.env.EXTRACTION_API_KEY || chatApiKey;
   const extractionModel = process.env.EXTRACTION_MODEL || chatModel;
+  // JSON mode for extraction - can be enabled separately from chat
+  // Useful when provider supports JSON mode (e.g., Kimi, OpenAI)
+  const extractionJsonMode = process.env.EXTRACTION_JSON_MODE === 'true';
 
   const extraction = (extractionBaseURL === chatBaseURL && 
                       extractionApiKey === chatApiKey && 
-                      extractionModel === chatModel)
+                      extractionModel === chatModel &&
+                      extractionJsonMode === chatJsonMode)
     ? chat
     : createChatClient({
         baseURL: extractionBaseURL,
         apiKey: extractionApiKey,
         model: extractionModel,
+        jsonMode: extractionJsonMode,
       });
 
   // Embeddings - Qwen3-Embedding-8B via Nebius

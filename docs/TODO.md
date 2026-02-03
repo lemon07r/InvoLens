@@ -112,7 +112,7 @@ EMAIL_CREDENTIALS_KEY=your-32-byte-encryption-key
 - [ ] Add integration tests for API endpoints
 - [ ] Add tests for invoice processing pipeline
 - [ ] Add tests for RAG retrieval and chat
-- [ ] Add E2E tests for frontend flows
+- [x] Add E2E tests for frontend flows (Playwright - `bun run test:e2e`)
 
 ### Performance
 
@@ -141,12 +141,20 @@ EMAIL_CREDENTIALS_KEY=your-32-byte-encryption-key
 
 ## Recently Completed
 
-### Bug Fixes (2026-02-02)
+### Session Fixes (2026-02-02)
 
 - [x] Fixed FK violation in `reprocessInvoice` - now deletes embeddings before chunks
 - [x] Replaced hardcoded workspace IDs in `chat.ts` and `export.ts` with `DEFAULT_WORKSPACE_ID` constant
 - [x] Optimized AI client creation to reuse chat client when extraction config is identical
 - [x] Created migration `002_add_cascade_delete.ts` to add ON DELETE CASCADE to `invoice_embeddings.chunk_id`
+- [x] Fixed Tailwind CSS v4 - added `@tailwindcss/vite` plugin to vite.config.ts
+- [x] Added Playwright E2E tests for all frontend pages (7 tests)
+- [x] Fixed health endpoint response format to match frontend expectations
+- [x] Fixed multi-file upload - native event listener for better Svelte 5 compatibility
+- [x] Added extraction timeout (60s default) to prevent stuck invoices
+- [x] Added JSON mode support for AI extraction (`EXTRACTION_JSON_MODE` env var)
+- [x] Implemented permanent delete feature with archive rename
+- [x] Updated invoice list and detail pages with archive/delete buttons
 
 ---
 

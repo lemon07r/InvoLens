@@ -12,6 +12,7 @@ export interface ApiResponse<T> {
 export interface Invoice {
   id: string;
   status: string;
+  display_name: string | null;
   confidence: number | null;
   invoice_date: string | null;
   due_date: string | null;
@@ -175,7 +176,7 @@ export async function getInvoice(id: string): Promise<ApiResponse<Invoice>> {
 
 export async function updateInvoice(
   id: string,
-  data: Partial<ExtractedInvoiceData>
+  data: { displayName?: string; extractedData?: Partial<ExtractedInvoiceData>; status?: string }
 ): Promise<ApiResponse<Invoice>> {
   return fetchApi(`/api/invoices/${id}`, {
     method: 'PATCH',
@@ -184,10 +185,21 @@ export async function updateInvoice(
   });
 }
 
-export async function deleteInvoice(id: string): Promise<ApiResponse<{ success: boolean }>> {
+export async function archiveInvoice(id: string): Promise<ApiResponse<{ id: string; status: string; archived: boolean }>> {
   return fetchApi(`/api/invoices/${id}`, {
     method: 'DELETE',
   });
+}
+
+export async function deleteInvoicePermanently(id: string): Promise<ApiResponse<{ id: string; deleted: boolean; permanent: boolean }>> {
+  return fetchApi(`/api/invoices/${id}?permanent=true`, {
+    method: 'DELETE',
+  });
+}
+
+// Alias for backward compatibility - archives the invoice (soft delete)
+export async function deleteInvoice(id: string): Promise<ApiResponse<{ id: string; status: string; archived: boolean }>> {
+  return archiveInvoice(id);
 }
 
 export async function reprocessInvoice(id: string): Promise<ApiResponse<Invoice>> {

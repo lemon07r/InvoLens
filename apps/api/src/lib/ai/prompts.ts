@@ -74,3 +74,23 @@ Question: ${question}
 
 Answer based on the provided context. Cite sources using [Source N] format.`;
 }
+
+export const DISPLAY_NAME_SYSTEM_PROMPT = `You are a naming assistant. Generate a short, descriptive name for an invoice.`;
+
+export function createDisplayNamePrompt(extractedData: Record<string, unknown>): string {
+  return `Generate a short, descriptive display name for this invoice (max 60 characters).
+
+Format: "[Supplier] - [Invoice#/Description] - [Amount]"
+Examples:
+- "Acme Corp - INV-2024-001 - $1,234.56"
+- "Office Depot - Office Supplies - $89.99"
+- "AWS - Monthly Services - $2,500.00"
+
+If invoice number is missing, use a brief description of the main items/services.
+If supplier is unknown, use "Unknown Supplier".
+
+Invoice data:
+${JSON.stringify(extractedData, null, 2)}
+
+Return ONLY the display name, nothing else.`;
+}

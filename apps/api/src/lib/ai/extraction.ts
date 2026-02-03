@@ -2,6 +2,9 @@ import { getAIServices, type AIServices } from './index';
 import { invoiceExtractionSchema, type ExtractedInvoiceData } from '@involens/shared';
 import { EXTRACTION_SYSTEM_PROMPT, createExtractionPrompt } from './prompts';
 
+// Extraction timeout (default 60 seconds)
+const EXTRACTION_TIMEOUT_MS = parseInt(process.env.EXTRACTION_TIMEOUT_MS || '60000', 10);
+
 /**
  * Extract invoice data using AI with fallback JSON parsing
  * Since Kimi K2.5 doesn't support structured outputs, we parse JSON manually
@@ -48,7 +51,15 @@ IMPORTANT: Return a JSON object with EXACTLY these field names:
 
   const prompt = createExtractionPrompt(text);
   
-  const result = await ai.chat.generateText(prompt, systemPrompt);
+  // Add timeout to prevent stuck extractions
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    setTimeout(() => reject(new Error('AI extraction timed out')), EXTRACTION_TIMEOUT_MS);
+  });
+  
+  const result = await Promise.race([
+    ai.chat.generateText(prompt, systemPrompt),
+    timeoutPromise
+  ]);
   
   // Extract JSON from response
   const jsonMatch = result.text.match(/\{[\s\S]*\}/);

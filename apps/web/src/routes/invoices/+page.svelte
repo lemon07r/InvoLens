@@ -1,10 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import { getInvoices, deleteInvoice, type Invoice } from '$lib/api/client';
+  import { getInvoices, archiveInvoice, deleteInvoicePermanently, type Invoice } from '$lib/api/client';
   import { formatCurrency, formatDate } from '$lib/utils';
   import Button from '$lib/components/ui/Button.svelte';
   import Badge from '$lib/components/ui/Badge.svelte';
-  import { FileText, Search, ChevronLeft, ChevronRight, Trash2, RefreshCw } from 'lucide-svelte';
+  import { FileText, Search, ChevronLeft, ChevronRight, Trash2, Archive, RefreshCw } from 'lucide-svelte';
 
   let invoices = $state<Invoice[]>([]);
   let loading = $state(true);
@@ -55,10 +55,19 @@
     }
   }
 
-  async function handleDelete(id: string, filename: string) {
-    if (!confirm(`Are you sure you want to delete "${filename}"?`)) return;
+  async function handleArchive(id: string, filename: string) {
+    if (!confirm(`Archive "${filename}"? The invoice will be hidden but can be restored.`)) return;
     
-    const res = await deleteInvoice(id);
+    const res = await archiveInvoice(id);
+    if (res.success) {
+      loadInvoices();
+    }
+  }
+
+  async function handlePermanentDelete(id: string, filename: string) {
+    if (!confirm(`PERMANENTLY DELETE "${filename}"?\n\nThis will remove:\n- Invoice record\n- Extracted data\n- Search embeddings\n- Document record\n\nThis action CANNOT be undone!`)) return;
+    
+    const res = await deleteInvoicePermanently(id);
     if (res.success) {
       loadInvoices();
     }
@@ -113,6 +122,7 @@
       <option value="extracting">Extracting</option>
       <option value="failed">Failed</option>
       <option value="uploaded">Uploaded</option>
+      <option value="archived">Archived</option>
     </select>
     <Button variant="outline" onclick={loadInvoices}>
       {#snippet children()}
@@ -165,13 +175,22 @@
                   </Badge>
                 </td>
                 <td class="px-4 py-3">
-                  <button
-                    onclick={() => handleDelete(invoice.id, invoice.filename)}
-                    class="p-1.5 text-gray-400 hover:text-red-600 rounded hover:bg-gray-100"
-                    title="Delete"
-                  >
-                    <Trash2 class="w-4 h-4" />
-                  </button>
+                  <div class="flex items-center gap-1">
+                    <button
+                      onclick={() => handleArchive(invoice.id, invoice.filename)}
+                      class="p-1.5 text-gray-400 hover:text-yellow-600 rounded hover:bg-gray-100"
+                      title="Archive (soft delete)"
+                    >
+                      <Archive class="w-4 h-4" />
+                    </button>
+                    <button
+                      onclick={() => handlePermanentDelete(invoice.id, invoice.filename)}
+                      class="p-1.5 text-gray-400 hover:text-red-600 rounded hover:bg-gray-100"
+                      title="Delete permanently"
+                    >
+                      <Trash2 class="w-4 h-4" />
+                    </button>
+                  </div>
                 </td>
               </tr>
             {/each}

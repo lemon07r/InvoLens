@@ -9,6 +9,21 @@
   let uploading = $state(false);
   let results = $state<UploadResult[]>([]);
   let dragOver = $state(false);
+  let fileInputElement = $state<HTMLInputElement | null>(null);
+
+  // Use $effect to attach native event listener for better compatibility with programmatic file setting
+  $effect(() => {
+    if (fileInputElement) {
+      const handler = (e: Event) => {
+        const input = e.target as HTMLInputElement;
+        const selected = Array.from(input.files || []);
+        addFiles(selected);
+        input.value = '';
+      };
+      fileInputElement.addEventListener('change', handler);
+      return () => fileInputElement?.removeEventListener('change', handler);
+    }
+  });
 
   function handleDrop(e: DragEvent) {
     e.preventDefault();
@@ -17,15 +32,11 @@
     addFiles(dropped);
   }
 
-  function handleFileInput(e: Event) {
-    const input = e.target as HTMLInputElement;
-    const selected = Array.from(input.files || []);
-    addFiles(selected);
-    input.value = '';
-  }
-
   function addFiles(newFiles: File[]) {
-    const pdfs = newFiles.filter(f => f.type === 'application/pdf');
+    // Filter by MIME type or file extension (some browsers don't set MIME type correctly)
+    const pdfs = newFiles.filter(f => 
+      f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
+    );
     files = [...files, ...pdfs];
   }
 
@@ -101,11 +112,11 @@
     <p class="text-sm text-gray-500 mb-4">or click to browse</p>
     <input
       type="file"
-      accept="application/pdf"
+      accept="application/pdf,.pdf"
       multiple
       class="hidden"
       id="file-input"
-      onchange={handleFileInput}
+      bind:this={fileInputElement}
     />
     <label for="file-input">
       <Button variant="outline" type="button" onclick={() => document.getElementById('file-input')?.click()}>

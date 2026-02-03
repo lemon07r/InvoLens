@@ -1,6 +1,16 @@
 # Phase 4 - Frontend Implementation Guide
 
-This document provides implementation details for the SvelteKit frontend.
+> **⚠️ HISTORICAL DOCUMENT**: This was the original planning guide. The frontend is now **fully implemented** using Svelte 5 + Tailwind CSS v4. See `apps/web/README.md` for current documentation and `apps/web/src/` for the actual implementation.
+>
+> **Key differences from this guide:**
+> - Uses Svelte 5 runes (`$state`, `$effect`, `$props`) instead of Svelte 4 stores
+> - Uses Tailwind CSS v4 with `@tailwindcss/vite` plugin (not `tailwind.config.js`)
+> - No `bits-ui` - uses custom UI components with snippets
+> - Structure simplified (no separate `stores/` folder)
+
+---
+
+This document provides the original implementation plan for the SvelteKit frontend.
 
 ## Overview
 

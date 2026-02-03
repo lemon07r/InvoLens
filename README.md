@@ -29,11 +29,12 @@ docker compose up -d db
 # Run database migrations
 cd apps/api && bun run db:migrate
 
-# Start the API server
+# Start both API and frontend
 bun run dev
 ```
 
-The API will be available at `http://localhost:3000`
+- **Frontend**: http://localhost:5173
+- **API**: http://localhost:3000
 
 ### Test Upload
 
@@ -58,7 +59,8 @@ curl -X POST http://localhost:3000/api/chat \
 | GET | `/api/invoices` | List invoices (paginated) |
 | GET | `/api/invoices/:id` | Get invoice details |
 | PATCH | `/api/invoices/:id` | Update invoice |
-| DELETE | `/api/invoices/:id` | Archive invoice |
+| DELETE | `/api/invoices/:id` | Archive invoice (soft delete) |
+| DELETE | `/api/invoices/:id?permanent=true` | Permanently delete invoice |
 | POST | `/api/invoices/:id/reprocess` | Re-run AI extraction |
 | POST | `/api/chat` | Chat with RAG |
 | GET | `/api/chat/history` | Get chat history |
@@ -86,6 +88,8 @@ involens/
 │   └── web/          # SvelteKit frontend (Svelte 5 + Tailwind CSS v4)
 ├── packages/
 │   └── shared/       # Shared types/schemas
+├── tests/
+│   └── e2e/          # Playwright e2e tests
 ├── docs/             # Implementation guides
 └── EXAMPLE-INVOICES/ # Sample invoices for testing
 ```
@@ -94,8 +98,8 @@ involens/
 
 - [RESEARCH.md](./RESEARCH.md) - Full technical specification
 - [AGENTS.md](./AGENTS.md) - Agent documentation for AI assistants
-- [docs/PHASE3-EMAIL-IMPORT.md](./docs/PHASE3-EMAIL-IMPORT.md) - Email import guide
-- [docs/PHASE4-FRONTEND.md](./docs/PHASE4-FRONTEND.md) - Frontend implementation guide
+- [docs/TODO.md](./docs/TODO.md) - Remaining tasks and recent fixes
+- [docs/PHASE3-EMAIL-IMPORT.md](./docs/PHASE3-EMAIL-IMPORT.md) - Email import guide (not yet implemented)
 
 ## Environment Variables
 

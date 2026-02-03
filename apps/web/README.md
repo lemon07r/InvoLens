@@ -1,42 +1,90 @@
-# sv
+# InvoLens Web Frontend
 
-Everything you need to build a Svelte project, powered by [`sv`](https://github.com/sveltejs/cli).
+SvelteKit frontend for the InvoLens invoice management application.
 
-## Creating a project
+## Tech Stack
 
-If you're seeing this, you've probably already done this step. Congrats!
+- **Framework**: SvelteKit with Svelte 5
+- **Styling**: Tailwind CSS v4 (with `@tailwindcss/vite` plugin)
+- **Icons**: lucide-svelte
+- **Runtime**: Bun
 
-```sh
-# create a new project
-npx sv create my-app
+## Development
+
+```bash
+# Install dependencies (from project root)
+bun install
+
+# Start development server
+bun run dev
+
+# Type check
+bun run check
+
+# Build for production
+bun run build
 ```
 
-To recreate this project with the same configuration:
+The development server runs at `http://localhost:5173`
 
-```sh
-# recreate this project
-npx sv create --template minimal --types ts --no-install .
+## Project Structure
+
+```
+src/
+├── lib/
+│   ├── api/
+│   │   └── client.ts       # API client with typed responses
+│   ├── components/
+│   │   └── ui/             # Reusable UI components (Button, Badge, etc.)
+│   └── utils.ts            # Utility functions (formatCurrency, formatDate)
+├── routes/
+│   ├── +layout.svelte      # App layout with sidebar navigation
+│   ├── +page.svelte        # Dashboard
+│   ├── upload/             # Invoice upload (drag-and-drop)
+│   ├── invoices/           # Invoice list and detail views
+│   │   └── [id]/           # Single invoice detail
+│   ├── chat/               # RAG chat interface
+│   └── export/             # CSV export with field selection
+└── app.css                 # Tailwind CSS v4 config with custom theme
 ```
 
-## Developing
+## Environment Variables
 
-Once you've created a project and installed dependencies with `npm install` (or `pnpm install` or `yarn`), start a development server:
+Create `.env` file:
 
-```sh
-npm run dev
-
-# or start the server and open the app in a new browser tab
-npm run dev -- --open
+```env
+PUBLIC_API_URL=http://localhost:3000
 ```
 
-## Building
+## Key Features
 
-To create a production version of your app:
+- **Dashboard**: System health status, invoice stats, recent invoices
+- **Upload**: Drag-and-drop PDF upload with progress and results
+- **Invoices**: List with pagination, filtering, archive/delete actions
+- **Invoice Detail**: Full extracted data, line items, archive/delete
+- **Chat**: Natural language queries with source citations
+- **Export**: Configurable CSV export with date filters
 
-```sh
-npm run build
+## Svelte 5 Notes
+
+This project uses Svelte 5 runes:
+- `$state` for reactive state
+- `$effect` for side effects
+- `$props` for component props
+- `{@const}` for template-level type narrowing
+- Snippets (`{#snippet}`) for component children
+
+## Tailwind CSS v4 Notes
+
+Tailwind v4 uses a different configuration approach:
+- Config is in `src/app.css` using `@theme` directive
+- Plugins use `@plugin` directive
+- Requires `@tailwindcss/vite` plugin in `vite.config.ts`
+
+```ts
+// vite.config.ts
+import tailwindcss from '@tailwindcss/vite';
+export default defineConfig({
+  plugins: [tailwindcss(), sveltekit()]
+});
 ```
-
-You can preview the production build with `npm run preview`.
-
-> To deploy your app, you may need to install an [adapter](https://svelte.dev/docs/kit/adapters) for your target environment.

@@ -3,7 +3,7 @@ import { extractPDF } from '../lib/pdf/extractor';
 import { storeFile, validatePDF, getFile } from '../lib/storage';
 import { getAIServices } from '../lib/ai';
 import { extractInvoiceWithAI } from '../lib/ai/extraction';
-import { SUMMARY_SYSTEM_PROMPT, createSummaryPrompt } from '../lib/ai/prompts';
+import { SUMMARY_SYSTEM_PROMPT, createSummaryPrompt, DISPLAY_NAME_SYSTEM_PROMPT, createDisplayNamePrompt } from '../lib/ai/prompts';
 import { validateExtractedInvoice, type ExtractedInvoiceData } from '@involens/shared';
 import { sql } from 'kysely';
 import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
@@ -103,6 +103,22 @@ export async function processInvoiceUpload(
       console.error('Summary generation failed:', e);
     }
 
+    // Generate display name
+    let displayName: string | null = null;
+    try {
+      const displayNameResult = await aiServices.chat.generateText(
+        createDisplayNamePrompt(extractedData),
+        DISPLAY_NAME_SYSTEM_PROMPT
+      );
+      displayName = displayNameResult.text.trim().slice(0, 100); // Limit to 100 chars
+    } catch (e) {
+      console.error('Display name generation failed:', e);
+      // Fallback to a simple generated name
+      const supplier = extractedData.supplier?.name || 'Unknown';
+      const invoiceNum = extractedData.invoiceNumber || 'Invoice';
+      displayName = `${supplier} - ${invoiceNum}`.slice(0, 100);
+    }
+
     // Find or create supplier
     let supplierId: string | null = null;
     if (extractedData.supplier?.name) {
@@ -118,6 +134,7 @@ export async function processInvoiceUpload(
       .updateTable('invoices')
       .set({
         status: validationResult.isValid ? 'validated' : 'extracted',
+        display_name: displayName,
         extracted_data: JSON.stringify(extractedData),
         confidence: extraction.quality.confidence,
         summary,
@@ -311,7 +328,9 @@ export async function getInvoice(invoiceId: string, workspaceId: string = DEFAUL
     .where('invoices.workspace_id', '=', workspaceId)
     .select([
       'invoices.id',
+      'invoices.document_id',
       'invoices.status',
+      'invoices.display_name',
       'invoices.extracted_data',
       'invoices.confidence',
       'invoices.summary',
@@ -354,6 +373,7 @@ export async function listInvoices(
       .select([
         'invoices.id',
         'invoices.status',
+        'invoices.display_name',
         'invoices.confidence',
         'invoices.invoice_date',
         'invoices.total_amount',

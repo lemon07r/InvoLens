@@ -37,6 +37,7 @@ export interface InvoicesTable {
   supplier_id: string | null;
   document_id: string;
   status: string;
+  display_name: string | null;
   extracted_data: ColumnType<Record<string, unknown> | null, string | null, string | null>;
   confidence: number | null;
   summary: string | null;

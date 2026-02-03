@@ -2,11 +2,11 @@
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { goto } from '$app/navigation';
-  import { getInvoice, reprocessInvoice, deleteInvoice, type Invoice } from '$lib/api/client';
+  import { getInvoice, reprocessInvoice, archiveInvoice, deleteInvoicePermanently, type Invoice } from '$lib/api/client';
   import { formatCurrency, formatDate, formatDateTime } from '$lib/utils';
   import Button from '$lib/components/ui/Button.svelte';
   import Badge from '$lib/components/ui/Badge.svelte';
-  import { ArrowLeft, RefreshCw, Trash2, Building2, Calendar, FileText, DollarSign } from 'lucide-svelte';
+  import { ArrowLeft, RefreshCw, Trash2, Archive, Building2, Calendar, FileText, DollarSign } from 'lucide-svelte';
 
   let invoice = $state<Invoice | null>(null);
   let loading = $state(true);
@@ -42,11 +42,21 @@
     reprocessing = false;
   }
 
-  async function handleDelete() {
+  async function handleArchive() {
     if (!invoice) return;
-    if (!confirm(`Are you sure you want to delete this invoice?`)) return;
+    if (!confirm(`Archive "${invoice.filename}"? The invoice will be hidden but can be restored.`)) return;
     
-    const res = await deleteInvoice(invoice.id);
+    const res = await archiveInvoice(invoice.id);
+    if (res.success) {
+      goto('/invoices');
+    }
+  }
+
+  async function handlePermanentDelete() {
+    if (!invoice) return;
+    if (!confirm(`PERMANENTLY DELETE "${invoice.filename}"?\n\nThis will remove:\n- Invoice record\n- Extracted data\n- Search embeddings\n- Document record\n\nThis action CANNOT be undone!`)) return;
+    
+    const res = await deleteInvoicePermanently(invoice.id);
     if (res.success) {
       goto('/invoices');
     }
@@ -106,7 +116,13 @@
               Reprocess
             {/snippet}
           </Button>
-          <Button variant="danger" onclick={handleDelete}>
+          <Button variant="outline" onclick={handleArchive}>
+            {#snippet children()}
+              <Archive class="w-4 h-4 mr-2" />
+              Archive
+            {/snippet}
+          </Button>
+          <Button variant="danger" onclick={handlePermanentDelete}>
             {#snippet children()}
               <Trash2 class="w-4 h-4 mr-2" />
               Delete

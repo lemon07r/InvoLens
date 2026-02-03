@@ -62,6 +62,7 @@ invoices.get('/:id', async (c) => {
 
 // Update schema
 const updateSchema = z.object({
+  displayName: z.string().max(100).optional(),
   extractedData: z.record(z.string(), z.unknown()).optional(),
   status: z.enum(['uploaded', 'extracting', 'extracted', 'validated', 'failed', 'archived']).optional(),
 });
@@ -81,6 +82,9 @@ invoices.patch('/:id', zValidator('json', updateSchema), async (c) => {
     }
     
     const updateData: Record<string, unknown> = { updated_at: new Date() };
+    if (updates.displayName !== undefined) {
+      updateData.display_name = updates.displayName;
+    }
     if (updates.extractedData) {
       updateData.extracted_data = JSON.stringify(updates.extractedData);
     }
@@ -109,10 +113,12 @@ invoices.patch('/:id', zValidator('json', updateSchema), async (c) => {
   }
 });
 
-// DELETE /api/invoices/:id - Soft delete (archive) invoice
+// DELETE /api/invoices/:id - Archive (soft delete) or permanently delete invoice
+// Query param: ?permanent=true for hard delete
 invoices.delete('/:id', async (c) => {
   try {
     const id = c.req.param('id');
+    const permanent = c.req.query('permanent') === 'true';
     
     const existing = await getInvoice(id);
     if (!existing) {
@@ -122,16 +128,79 @@ invoices.delete('/:id', async (c) => {
       }, 404);
     }
     
-    await db
-      .updateTable('invoices')
-      .set({ status: 'archived', updated_at: new Date() })
-      .where('id', '=', id)
-      .execute();
-    
-    return c.json({
-      success: true,
-      data: { id, status: 'archived' },
-    });
+    if (permanent) {
+      // Hard delete: remove all related data
+      // Order matters due to foreign key constraints
+      
+      // 1. Delete embeddings (references chunks)
+      await db
+        .deleteFrom('invoice_embeddings')
+        .where('chunk_id', 'in', 
+          db.selectFrom('invoice_chunks')
+            .where('invoice_id', '=', id)
+            .select('id')
+        )
+        .execute();
+      
+      // 2. Delete chunks (references invoice)
+      await db
+        .deleteFrom('invoice_chunks')
+        .where('invoice_id', '=', id)
+        .execute();
+      
+      // 3. Get document_id before deleting invoice
+      const documentId = existing.document_id;
+      
+      // 4. Delete invoice (references document and supplier)
+      await db
+        .deleteFrom('invoices')
+        .where('id', '=', id)
+        .execute();
+      
+      // 5. Delete document if no other invoices reference it
+      // (in case of duplicate detection, multiple invoices could share a document)
+      const otherInvoices = await db
+        .selectFrom('invoices')
+        .where('document_id', '=', documentId)
+        .select('id')
+        .executeTakeFirst();
+      
+      if (!otherInvoices) {
+        // Get storage path before deleting document
+        const doc = await db
+          .selectFrom('documents')
+          .where('id', '=', documentId)
+          .select('storage_path')
+          .executeTakeFirst();
+        
+        await db
+          .deleteFrom('documents')
+          .where('id', '=', documentId)
+          .execute();
+        
+        // Optionally delete the file from storage
+        // Note: We don't delete the file here to avoid data loss
+        // The file can be cleaned up separately if needed
+        console.log(`Document ${documentId} deleted. File at: ${doc?.storage_path}`);
+      }
+      
+      return c.json({
+        success: true,
+        data: { id, deleted: true, permanent: true },
+      });
+    } else {
+      // Soft delete: just archive
+      await db
+        .updateTable('invoices')
+        .set({ status: 'archived', updated_at: new Date() })
+        .where('id', '=', id)
+        .execute();
+      
+      return c.json({
+        success: true,
+        data: { id, status: 'archived', archived: true },
+      });
+    }
   } catch (error) {
     console.error('Delete invoice error:', error);
     return c.json({

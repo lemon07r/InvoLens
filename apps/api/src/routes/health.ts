@@ -32,9 +32,12 @@ health.get('/', async (c) => {
   const allHealthy = Object.values(checks).every(c => c.status === 'ok');
   
   return c.json({
-    status: allHealthy ? 'healthy' : 'degraded',
-    timestamp: new Date().toISOString(),
-    checks,
+    success: true,
+    data: {
+      status: allHealthy ? 'healthy' : 'degraded',
+      timestamp: new Date().toISOString(),
+      checks,
+    },
   }, allHealthy ? 200 : 503);
 });
 
