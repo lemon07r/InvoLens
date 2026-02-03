@@ -141,6 +141,15 @@ EMAIL_CREDENTIALS_KEY=your-32-byte-encryption-key
 
 ## Recently Completed
 
+### Feature Improvements (2026-02-02)
+
+- [x] **Chat history persistence** - Chat page loads history from API on mount using `getChatHistory()`
+- [x] **Parallel upload processing** - Replaced sequential loop with `Promise.allSettled` and configurable concurrency (`UPLOAD_CONCURRENCY_LIMIT`)
+- [x] **Single invoice chat** - Added `invoiceId` filter to RAG retrieval and chat endpoint; new `InvoiceChat.svelte` component on invoice detail page
+- [x] **Editable invoice fields** - Invoice detail page now supports edit mode for all fields (invoice number, supplier/buyer info, line items, dates, amounts, payment info, notes)
+- [x] **AI-assisted editing** - New `POST /api/invoices/:id/ai-edit` endpoint; users describe changes in natural language and AI suggests corrections
+- [x] **Extraction speed optimization** - Parallelized post-extraction tasks (summary, display name, supplier lookup, chunk creation) using `Promise.allSettled`
+
 ### Session Fixes (2026-02-02)
 
 - [x] Fixed FK violation in `reprocessInvoice` - now deletes embeddings before chunks

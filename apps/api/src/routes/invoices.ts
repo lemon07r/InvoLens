@@ -3,6 +3,7 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { getInvoice, listInvoices, reprocessInvoice } from '../services/invoice.service';
 import { generateChunkEmbeddings } from '../services/rag.service';
+import { getAIServices } from '../lib/ai';
 import { db } from '../db';
 
 const invoices = new Hono();
@@ -235,6 +236,86 @@ invoices.post('/:id/reprocess', async (c) => {
       success: false,
       error: { code: 'REPROCESS_ERROR', message },
     }, status);
+  }
+});
+
+// AI edit request schema
+const aiEditSchema = z.object({
+  instruction: z.string().min(1).max(1000),
+  currentData: z.record(z.string(), z.unknown()),
+});
+
+// POST /api/invoices/:id/ai-edit - Get AI-suggested edits for invoice fields
+invoices.post('/:id/ai-edit', zValidator('json', aiEditSchema), async (c) => {
+  try {
+    const id = c.req.param('id');
+    const { instruction, currentData } = c.req.valid('json');
+    
+    const existing = await getInvoice(id);
+    if (!existing) {
+      return c.json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Invoice not found' },
+      }, 404);
+    }
+    
+    const aiServices = getAIServices();
+    
+    const systemPrompt = `You are an AI assistant that helps correct and improve invoice data.
+You will receive the current invoice data and an instruction from the user.
+Your task is to return the corrected/improved invoice data as valid JSON.
+
+IMPORTANT RULES:
+1. Only modify fields that are relevant to the user's instruction
+2. Keep all other fields unchanged
+3. Return the complete invoice data object, not just the changed fields
+4. Ensure all numeric values are numbers (not strings)
+5. Ensure dates are in YYYY-MM-DD format
+6. Return ONLY valid JSON, no explanations or markdown`;
+
+    const userPrompt = `Current invoice data:
+${JSON.stringify(currentData, null, 2)}
+
+User instruction: ${instruction}
+
+Return the corrected invoice data as JSON:`;
+
+    const result = await aiServices.chat.chat([
+      { role: 'system', content: systemPrompt },
+      { role: 'user', content: userPrompt },
+    ]);
+    
+    // Parse the AI response as JSON
+    let suggestedData;
+    try {
+      // Try to extract JSON from the response (handle markdown code blocks)
+      let jsonStr = result.text.trim();
+      const jsonMatch = jsonStr.match(/```(?:json)?\s*([\s\S]*?)```/);
+      if (jsonMatch) {
+        jsonStr = jsonMatch[1].trim();
+      }
+      suggestedData = JSON.parse(jsonStr);
+    } catch (parseError) {
+      console.error('Failed to parse AI response as JSON:', result.text);
+      return c.json({
+        success: false,
+        error: { code: 'AI_PARSE_ERROR', message: 'AI returned invalid JSON. Please try a different instruction.' },
+      }, 400);
+    }
+    
+    return c.json({
+      success: true,
+      data: {
+        suggestedData,
+        instruction,
+      },
+    });
+  } catch (error) {
+    console.error('AI edit error:', error);
+    return c.json({
+      success: false,
+      error: { code: 'AI_EDIT_ERROR', message: 'Failed to get AI suggestions' },
+    }, 500);
   }
 });
 

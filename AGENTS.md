@@ -68,6 +68,12 @@ EMBEDDING_DIMS=2000
 RERANK_BASE_URL=https://api.novita.ai/openai/v1
 RERANK_API_KEY=<key>
 RERANK_MODEL=qwen/qwen3-reranker-8b
+
+# Performance tuning (optional)
+UPLOAD_CONCURRENCY_LIMIT=3        # Parallel upload processing
+EXTRACTION_TIMEOUT_MS=60000       # AI extraction timeout
+CHAT_TIMEOUT_MS=45000             # Chat response timeout
+RETRIEVAL_TIMEOUT_MS=30000        # RAG retrieval timeout
 ```
 
 Frontend: Set `PUBLIC_API_URL` in `apps/web/.env`.
@@ -82,8 +88,9 @@ PATCH  /api/invoices/:id        # Update invoice
 DELETE /api/invoices/:id        # Archive (soft delete)
 DELETE /api/invoices/:id?permanent=true  # Permanently delete
 POST   /api/invoices/:id/reprocess  # Re-run AI extraction
+POST   /api/invoices/:id/ai-edit    # AI-assisted field editing
 
-POST   /api/chat                # Chat with RAG
+POST   /api/chat                # Chat with RAG (optional invoiceId for single invoice)
 GET    /api/chat/history        # Get chat history
 DELETE /api/chat/history        # Clear history
 
@@ -102,12 +109,18 @@ GET    /api/health              # Health check
 - **Reranker fallback** - RAG works without reranker if it times out
 - **Database changes** - Create new migrations, don't modify existing ones
 - **Zod schema** - `.nullable()` accepts null, `.optional()` accepts undefined - they differ
+- **Parallel processing** - Upload uses `Promise.allSettled` with configurable concurrency
+- **Single invoice chat** - Pass `invoiceId` to `/api/chat` to filter RAG to one invoice
 
 ### Frontend
 - **Svelte 5 runes** - Uses `$state`, `$effect`, `$props` (not Svelte 4 stores)
 - **Tailwind CSS v4** - Requires `@tailwindcss/vite` plugin in vite.config.ts before sveltekit()
 - **Type narrowing** - Use `{@const}` in templates for TypeScript narrowing
 - **Archive vs Delete** - `archiveInvoice()` for soft delete, `deleteInvoicePermanently()` for hard delete
+- **Editable invoices** - Invoice detail page supports edit mode for all fields
+- **AI-assisted editing** - Users can describe changes in natural language via AI Edit button
+- **Invoice chat** - `InvoiceChat.svelte` component for chatting about a specific invoice
+- **Chat persistence** - Chat history loads from API on mount via `getChatHistory()`
 
 ## Testing
 

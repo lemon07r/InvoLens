@@ -4,9 +4,11 @@ AI-powered invoice management tool for ingesting invoices (PDF/email), extractin
 
 ## Features
 
-- **PDF Upload & Processing** - Drag-and-drop upload with AI-powered data extraction
+- **PDF Upload & Processing** - Drag-and-drop upload with parallel AI-powered data extraction
 - **Structured Extraction** - Invoice number, dates, supplier, line items, totals with validation
-- **RAG Chat** - Natural language queries over invoices with source citations
+- **Editable Fields** - Manual editing of all invoice fields with save functionality
+- **AI-Assisted Editing** - Describe changes in natural language and let AI suggest corrections
+- **RAG Chat** - Natural language queries over invoices with source citations (global or per-invoice)
 - **CSV Export** - Configurable field selection for accounting workflows
 - **Math Reconciliation** - Automatic validation of totals vs line items
 
@@ -62,7 +64,8 @@ curl -X POST http://localhost:3000/api/chat \
 | DELETE | `/api/invoices/:id` | Archive invoice (soft delete) |
 | DELETE | `/api/invoices/:id?permanent=true` | Permanently delete invoice |
 | POST | `/api/invoices/:id/reprocess` | Re-run AI extraction |
-| POST | `/api/chat` | Chat with RAG |
+| POST | `/api/invoices/:id/ai-edit` | AI-assisted field editing |
+| POST | `/api/chat` | Chat with RAG (optional `invoiceId` filter) |
 | GET | `/api/chat/history` | Get chat history |
 | POST | `/api/export` | Generate CSV export |
 | GET | `/api/health` | Health check |

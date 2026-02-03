@@ -10,6 +10,7 @@ interface RetrievalOptions {
   topK?: number;
   candidatePool?: number;
   filters?: {
+    invoiceId?: string;
     supplierId?: string;
     dateFrom?: Date;
     dateTo?: Date;
@@ -55,6 +56,9 @@ export async function retrieveWithReranking(
     .leftJoin('suppliers', 'suppliers.id', 'invoices.supplier_id')
     .where('invoices.workspace_id', '=', workspaceId);
 
+  if (filters?.invoiceId) {
+    baseQuery = baseQuery.where('invoices.id', '=', filters.invoiceId);
+  }
   if (filters?.supplierId) {
     baseQuery = baseQuery.where('invoices.supplier_id', '=', filters.supplierId);
   }
@@ -139,7 +143,8 @@ async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, operation:
 export async function chatWithInvoices(
   userMessage: string,
   history: { role: 'user' | 'assistant'; content: string }[] = [],
-  workspaceId: string = DEFAULT_WORKSPACE_ID
+  workspaceId: string = DEFAULT_WORKSPACE_ID,
+  invoiceId?: string
 ): Promise<ChatResponse> {
   const aiServices = getAIServices();
   const CHAT_TIMEOUT_MS = parseInt(process.env.CHAT_TIMEOUT_MS || '45000'); // 45s default
@@ -150,8 +155,9 @@ export async function chatWithInvoices(
     retrieveWithReranking(aiServices, {
       query: userMessage,
       workspaceId,
-      topK: 10,
-      candidatePool: 50,
+      topK: invoiceId ? 5 : 10, // Fewer chunks needed for single invoice
+      candidatePool: invoiceId ? 20 : 50,
+      filters: invoiceId ? { invoiceId } : undefined,
     }),
     RETRIEVAL_TIMEOUT_MS,
     'Retrieval'

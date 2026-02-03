@@ -86,17 +86,28 @@ export async function processInvoiceUpload(
     .execute();
 
   try {
-    // AI extraction
+    // Initialize AI services early (singleton, so this is fast if already initialized)
     const aiServices = getAIServices();
+    
+    // AI extraction - this is the main bottleneck
     const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
     const validationResult = validateExtractedInvoice(extractedData);
 
-    // Generate summary and display name in parallel for faster processing
-    const [summaryResult, displayNameResult] = await Promise.allSettled([
+    // Run all post-extraction tasks in parallel for maximum speed:
+    // 1. Summary generation
+    // 2. Display name generation  
+    // 3. Supplier lookup/creation
+    // 4. Chunk creation for RAG
+    const [summaryResult, displayNameResult, supplierResult, _chunksResult] = await Promise.allSettled([
       aiServices.chat.generateText(createSummaryPrompt(extractedData), SUMMARY_SYSTEM_PROMPT),
       aiServices.chat.generateText(createDisplayNamePrompt(extractedData), DISPLAY_NAME_SYSTEM_PROMPT),
+      extractedData.supplier?.name 
+        ? findOrCreateSupplier(workspaceId, extractedData.supplier.name, extractedData.supplier)
+        : Promise.resolve(null),
+      createInvoiceChunks(invoice.id, extraction.pagesText, extractedData),
     ]);
 
+    // Process summary result
     let summary: string | null = null;
     if (summaryResult.status === 'fulfilled') {
       summary = summaryResult.value.text;
@@ -104,6 +115,7 @@ export async function processInvoiceUpload(
       console.error('Summary generation failed:', summaryResult.reason);
     }
 
+    // Process display name result
     let displayName: string | null = null;
     if (displayNameResult.status === 'fulfilled') {
       displayName = displayNameResult.value.text.trim().slice(0, 100); // Limit to 100 chars
@@ -115,14 +127,12 @@ export async function processInvoiceUpload(
       displayName = `${supplier} - ${invoiceNum}`.slice(0, 100);
     }
 
-    // Find or create supplier
+    // Process supplier result
     let supplierId: string | null = null;
-    if (extractedData.supplier?.name) {
-      supplierId = await findOrCreateSupplier(
-        workspaceId,
-        extractedData.supplier.name,
-        extractedData.supplier
-      );
+    if (supplierResult.status === 'fulfilled') {
+      supplierId = supplierResult.value;
+    } else {
+      console.error('Supplier creation failed:', supplierResult.reason);
     }
 
     // Update invoice with extracted data
@@ -143,9 +153,6 @@ export async function processInvoiceUpload(
       })
       .where('id', '=', invoice.id)
       .execute();
-
-    // Create chunks for RAG
-    await createInvoiceChunks(invoice.id, extraction.pagesText, extractedData);
 
     return {
       invoiceId: invoice.id,
@@ -413,42 +420,43 @@ export async function reprocessInvoice(invoiceId: string, workspaceId: string = 
     throw new Error('Invoice not found');
   }
 
-  // Get file from storage
-  const buffer = await getFile(invoice.storage_path);
+  // Run file retrieval and cleanup in parallel
+  const [buffer] = await Promise.all([
+    getFile(invoice.storage_path),
+    // Delete existing embeddings and chunks in sequence (FK constraint)
+    (async () => {
+      await db
+        .deleteFrom('invoice_embeddings')
+        .where('chunk_id', 'in', 
+          db.selectFrom('invoice_chunks')
+            .where('invoice_id', '=', invoiceId)
+            .select('id')
+        )
+        .execute();
+      await db.deleteFrom('invoice_chunks').where('invoice_id', '=', invoiceId).execute();
+    })(),
+  ]);
 
-  // Delete existing embeddings first (they reference chunks via FK)
-  await db
-    .deleteFrom('invoice_embeddings')
-    .where('chunk_id', 'in', 
-      db.selectFrom('invoice_chunks')
-        .where('invoice_id', '=', invoiceId)
-        .select('id')
-    )
-    .execute();
-
-  // Then delete chunks
-  await db.deleteFrom('invoice_chunks').where('invoice_id', '=', invoiceId).execute();
-
-  // Re-extract
+  // Re-extract PDF and run AI extraction
   const extraction = await extractPDF(buffer);
   const aiServices = getAIServices();
   const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
   const validationResult = validateExtractedInvoice(extractedData);
 
-  // Update invoice
-  await db
-    .updateTable('invoices')
-    .set({
-      status: validationResult.isValid ? 'validated' : 'extracted',
-      extracted_data: JSON.stringify(extractedData),
-      confidence: extraction.quality.confidence,
-      updated_at: new Date(),
-    })
-    .where('id', '=', invoiceId)
-    .execute();
-
-  // Recreate chunks
-  await createInvoiceChunks(invoiceId, extraction.pagesText, extractedData);
+  // Run invoice update and chunk creation in parallel
+  await Promise.all([
+    db
+      .updateTable('invoices')
+      .set({
+        status: validationResult.isValid ? 'validated' : 'extracted',
+        extracted_data: JSON.stringify(extractedData),
+        confidence: extraction.quality.confidence,
+        updated_at: new Date(),
+      })
+      .where('id', '=', invoiceId)
+      .execute(),
+    createInvoiceChunks(invoiceId, extraction.pagesText, extractedData),
+  ]);
 
   return { extractedData, validation: validationResult };
 }

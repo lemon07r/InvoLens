@@ -1,13 +1,28 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { sendChatMessage, clearChatHistory, type ChatMessage, type ChatSource } from '$lib/api/client';
+  import { sendChatMessage, clearChatHistory, getChatHistory, type ChatMessage, type ChatSource } from '$lib/api/client';
   import Button from '$lib/components/ui/Button.svelte';
   import { Send, Trash2, MessageSquare, FileText, Bot, User } from 'lucide-svelte';
 
   let messages = $state<ChatMessage[]>([]);
   let input = $state('');
   let loading = $state(false);
+  let loadingHistory = $state(true);
   let messagesContainer: HTMLDivElement;
+
+  onMount(async () => {
+    try {
+      const res = await getChatHistory();
+      if (res.success && res.data?.messages) {
+        messages = res.data.messages;
+        await scrollToBottom();
+      }
+    } catch (error) {
+      console.error('Failed to load chat history:', error);
+    } finally {
+      loadingHistory = false;
+    }
+  });
 
   async function scrollToBottom() {
     await tick();
@@ -108,7 +123,14 @@
     bind:this={messagesContainer}
     class="flex-1 overflow-y-auto p-4 space-y-4"
   >
-    {#if messages.length === 0}
+    {#if loadingHistory}
+      <div class="h-full flex flex-col items-center justify-center text-center">
+        <div class="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4 animate-pulse">
+          <Bot class="w-8 h-8 text-gray-400" />
+        </div>
+        <p class="text-gray-500">Loading chat history...</p>
+      </div>
+    {:else if messages.length === 0}
       <div class="h-full flex flex-col items-center justify-center text-center">
         <div class="w-16 h-16 bg-gray-100 rounded-full flex items-center justify-center mb-4">
           <Bot class="w-8 h-8 text-gray-400" />

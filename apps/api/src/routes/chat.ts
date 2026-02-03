@@ -13,30 +13,35 @@ const chatSchema = z.object({
     role: z.enum(['user', 'assistant']),
     content: z.string(),
   })).optional().default([]),
+  invoiceId: z.string().uuid().optional(), // Optional: filter to specific invoice
 });
 
 // POST /api/chat - Send chat message
 chat.post('/', zValidator('json', chatSchema), async (c) => {
   try {
-    const { message, history } = c.req.valid('json');
+    const { message, history, invoiceId } = c.req.valid('json');
     
-    // Save user message
-    await saveChatMessage(
-      DEFAULT_WORKSPACE_ID,
-      'user',
-      message
-    );
+    // Only save to global history if not invoice-specific chat
+    if (!invoiceId) {
+      await saveChatMessage(
+        DEFAULT_WORKSPACE_ID,
+        'user',
+        message
+      );
+    }
     
-    // Get AI response with RAG
-    const result = await chatWithInvoices(message, history);
+    // Get AI response with RAG (optionally filtered to specific invoice)
+    const result = await chatWithInvoices(message, history, DEFAULT_WORKSPACE_ID, invoiceId);
     
-    // Save assistant response
-    await saveChatMessage(
-      DEFAULT_WORKSPACE_ID,
-      'assistant',
-      result.response,
-      result.sources
-    );
+    // Only save to global history if not invoice-specific chat
+    if (!invoiceId) {
+      await saveChatMessage(
+        DEFAULT_WORKSPACE_ID,
+        'assistant',
+        result.response,
+        result.sources
+      );
+    }
     
     return c.json({
       success: true,

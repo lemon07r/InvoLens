@@ -219,15 +219,28 @@ export async function reprocessInvoice(id: string): Promise<ApiResponse<Invoice>
   });
 }
 
+export async function requestAIEdit(
+  id: string,
+  instruction: string,
+  currentData: Record<string, unknown>
+): Promise<ApiResponse<{ suggestedData: ExtractedInvoiceData; instruction: string }>> {
+  return fetchApi(`/api/invoices/${id}/ai-edit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ instruction, currentData }),
+  });
+}
+
 // Chat
 export async function sendChatMessage(
   message: string,
-  history: Array<{ role: string; content: string }>
+  history: Array<{ role: string; content: string }>,
+  invoiceId?: string
 ): Promise<ApiResponse<ChatResponse>> {
   return fetchApi('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({ message, history, invoiceId }),
   });
 }
 
