@@ -125,6 +125,14 @@ export interface ChatResponse {
   sourceIndexMap: Record<number, { invoiceId: string; invoiceNumber?: string }>;
   toolsUsed?: string[];
   mode: ChatMode;
+  sessionId?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface ExportField {
@@ -253,6 +261,7 @@ export async function requestAIEdit(
 export interface ChatRequestOptions {
   mode?: ChatMode;
   useTools?: boolean;
+  sessionId?: string;
 }
 
 export async function sendChatMessage(
@@ -268,18 +277,53 @@ export async function sendChatMessage(
       message, 
       history, 
       invoiceId,
+      sessionId: options?.sessionId,
       mode: options?.mode ?? 'general',
       useTools: options?.useTools ?? true,
     }),
   });
 }
 
-export async function getChatHistory(): Promise<ApiResponse<{ messages: ChatMessage[] }>> {
-  return fetchApi('/api/chat/history');
+export async function getChatHistory(sessionId?: string): Promise<ApiResponse<{ messages: ChatMessage[] }>> {
+  const query = sessionId ? `?sessionId=${sessionId}` : '';
+  return fetchApi(`/api/chat/history${query}`);
 }
 
-export async function clearChatHistory(): Promise<ApiResponse<{ success: boolean }>> {
-  return fetchApi('/api/chat/history', {
+export async function clearChatHistory(sessionId?: string): Promise<ApiResponse<{ success: boolean }>> {
+  const query = sessionId ? `?sessionId=${sessionId}` : '';
+  return fetchApi(`/api/chat/history${query}`, {
+    method: 'DELETE',
+  });
+}
+
+// Chat Sessions
+export async function getChatSessions(limit?: number): Promise<ApiResponse<{ sessions: ChatSession[] }>> {
+  const query = limit ? `?limit=${limit}` : '';
+  return fetchApi(`/api/chat/sessions${query}`);
+}
+
+export async function createChatSession(title?: string): Promise<ApiResponse<{ session: ChatSession }>> {
+  return fetchApi('/api/chat/sessions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function getChatSession(sessionId: string): Promise<ApiResponse<{ session: ChatSession; messages: ChatMessage[] }>> {
+  return fetchApi(`/api/chat/sessions/${sessionId}`);
+}
+
+export async function updateChatSession(sessionId: string, title: string): Promise<ApiResponse<{ session: ChatSession }>> {
+  return fetchApi(`/api/chat/sessions/${sessionId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title }),
+  });
+}
+
+export async function deleteChatSession(sessionId: string): Promise<ApiResponse<{ message: string }>> {
+  return fetchApi(`/api/chat/sessions/${sessionId}`, {
     method: 'DELETE',
   });
 }

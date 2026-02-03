@@ -82,10 +82,24 @@ export type InvoiceEmbedding = Selectable<InvoiceEmbeddingsTable>;
 export type NewInvoiceEmbedding = Insertable<InvoiceEmbeddingsTable>;
 export type InvoiceEmbeddingUpdate = Updateable<InvoiceEmbeddingsTable>;
 
+// Chat sessions table
+export interface ChatSessionsTable {
+  id: Generated<string>;
+  workspace_id: string;
+  title: string | null;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export type ChatSession = Selectable<ChatSessionsTable>;
+export type NewChatSession = Insertable<ChatSessionsTable>;
+export type ChatSessionUpdate = Updateable<ChatSessionsTable>;
+
 // Chat history table
 export interface ChatMessagesTable {
   id: Generated<string>;
   workspace_id: string;
+  session_id: string | null;
   role: string;
   content: string;
   sources: ColumnType<Record<string, unknown>[] | null, string | null, string | null>;
@@ -131,6 +145,7 @@ export interface Database {
   invoices: InvoicesTable;
   invoice_chunks: InvoiceChunksTable;
   invoice_embeddings: InvoiceEmbeddingsTable;
+  chat_sessions: ChatSessionsTable;
   chat_messages: ChatMessagesTable;
   users: UsersTable;
   sessions: SessionsTable;

@@ -288,17 +288,112 @@ export async function generateChunkEmbeddings(invoiceId: string): Promise<number
   return generated;
 }
 
+// ============================================
+// Chat Session Management
+// ============================================
+
+// Create a new chat session
+export async function createChatSession(
+  workspaceId: string,
+  title?: string
+): Promise<{ id: string; title: string | null; created_at: Date; updated_at: Date }> {
+  const [session] = await db
+    .insertInto('chat_sessions')
+    .values({
+      workspace_id: workspaceId,
+      title: title || null,
+    })
+    .returning(['id', 'title', 'created_at', 'updated_at'])
+    .execute();
+
+  return session;
+}
+
+// Get all chat sessions for a workspace
+export async function getChatSessions(
+  workspaceId: string,
+  limit: number = 50
+) {
+  return db
+    .selectFrom('chat_sessions')
+    .where('workspace_id', '=', workspaceId)
+    .select(['id', 'title', 'created_at', 'updated_at'])
+    .orderBy('updated_at', 'desc')
+    .limit(limit)
+    .execute();
+}
+
+// Get a single chat session by ID
+export async function getChatSession(
+  sessionId: string,
+  workspaceId: string
+) {
+  return db
+    .selectFrom('chat_sessions')
+    .where('id', '=', sessionId)
+    .where('workspace_id', '=', workspaceId)
+    .select(['id', 'title', 'created_at', 'updated_at'])
+    .executeTakeFirst();
+}
+
+// Update chat session (title, updated_at)
+export async function updateChatSession(
+  sessionId: string,
+  workspaceId: string,
+  updates: { title?: string }
+) {
+  const [session] = await db
+    .updateTable('chat_sessions')
+    .set({
+      ...updates,
+      updated_at: new Date(),
+    })
+    .where('id', '=', sessionId)
+    .where('workspace_id', '=', workspaceId)
+    .returning(['id', 'title', 'created_at', 'updated_at'])
+    .execute();
+
+  return session;
+}
+
+// Delete a chat session (cascades to messages)
+export async function deleteChatSession(
+  sessionId: string,
+  workspaceId: string
+) {
+  await db
+    .deleteFrom('chat_sessions')
+    .where('id', '=', sessionId)
+    .where('workspace_id', '=', workspaceId)
+    .execute();
+}
+
+// Touch session (update updated_at timestamp)
+async function touchSession(sessionId: string) {
+  await db
+    .updateTable('chat_sessions')
+    .set({ updated_at: new Date() })
+    .where('id', '=', sessionId)
+    .execute();
+}
+
+// ============================================
+// Chat Message Management
+// ============================================
+
 // Save chat message to history
 export async function saveChatMessage(
   workspaceId: string,
   role: 'user' | 'assistant',
   content: string,
-  sources?: RetrievedChunk[]
+  sources?: RetrievedChunk[],
+  sessionId?: string
 ): Promise<string> {
   const [message] = await db
     .insertInto('chat_messages')
     .values({
       workspace_id: workspaceId,
+      session_id: sessionId || null,
       role,
       content,
       sources: sources ? JSON.stringify(sources) : null,
@@ -306,27 +401,54 @@ export async function saveChatMessage(
     .returning('id')
     .execute();
 
+  // Update session's updated_at timestamp
+  if (sessionId) {
+    await touchSession(sessionId);
+  }
+
   return message.id;
 }
 
-// Get chat history
+// Get chat history for a session
 export async function getChatHistory(
   workspaceId: string = DEFAULT_WORKSPACE_ID,
-  limit: number = 50
+  limit: number = 50,
+  sessionId?: string
 ) {
-  return db
+  let query = db
     .selectFrom('chat_messages')
-    .where('workspace_id', '=', workspaceId)
+    .where('workspace_id', '=', workspaceId);
+
+  if (sessionId) {
+    query = query.where('session_id', '=', sessionId);
+  }
+
+  return query
     .select(['id', 'role', 'content', 'sources', 'created_at'])
     .orderBy('created_at', 'desc')
     .limit(limit)
     .execute();
 }
 
-// Clear chat history
-export async function clearChatHistory(workspaceId: string = DEFAULT_WORKSPACE_ID) {
-  await db
+// Clear chat history (for a session or all)
+export async function clearChatHistory(
+  workspaceId: string = DEFAULT_WORKSPACE_ID,
+  sessionId?: string
+) {
+  let query = db
     .deleteFrom('chat_messages')
-    .where('workspace_id', '=', workspaceId)
-    .execute();
+    .where('workspace_id', '=', workspaceId);
+
+  if (sessionId) {
+    query = query.where('session_id', '=', sessionId);
+  }
+
+  await query.execute();
+}
+
+// Generate title for a chat session based on first message
+export async function generateSessionTitle(firstMessage: string): Promise<string> {
+  // Simple title generation: take first 50 chars of the message
+  const title = firstMessage.trim().substring(0, 50);
+  return title.length < firstMessage.trim().length ? `${title}...` : title;
 }

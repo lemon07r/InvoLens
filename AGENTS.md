@@ -97,9 +97,15 @@ DELETE /api/invoices/:id?permanent=true  # Permanently delete
 POST   /api/invoices/:id/reprocess  # Re-run AI extraction
 POST   /api/invoices/:id/ai-edit    # AI-assisted field editing
 
-POST   /api/chat                # Chat with RAG (optional invoiceId, mode, useTools)
-GET    /api/chat/history        # Get chat history
-DELETE /api/chat/history        # Clear history
+POST   /api/chat                # Chat with RAG (optional invoiceId, sessionId, mode, useTools)
+GET    /api/chat/history        # Get chat history (optional sessionId query param)
+DELETE /api/chat/history        # Clear history (optional sessionId query param)
+
+GET    /api/chat/sessions       # List all chat sessions
+POST   /api/chat/sessions       # Create new chat session (optional title)
+GET    /api/chat/sessions/:id   # Get session with messages
+PATCH  /api/chat/sessions/:id   # Update session (rename)
+DELETE /api/chat/sessions/:id   # Delete session and its messages
 
 POST   /api/export              # Generate CSV export
 GET    /api/export/fields       # Get available export fields
@@ -124,6 +130,7 @@ GET    /api/health              # Health check
 - **Session duration** - 7 days, stored in `sessions` table with expiry cleanup
 - **AI Tools** - 6 tools in `lib/ai/tools.ts` give AI direct DB access (calculator, findExtremeInvoice, aggregateSpending, getInvoiceDetails, searchInvoices, analyzeLineItems)
 - **Chat modes** - `general` (flexible) and `citation-only` (strict, requires citations for all claims)
+- **Chat sessions** - Messages are organized into sessions; auto-created when user sends first message without sessionId
 - **Security** - Prompt injection detection in `lib/ai/prompts.ts`, tools are workspace-scoped
 
 ### Frontend
@@ -134,7 +141,9 @@ GET    /api/health              # Health check
 - **Editable invoices** - Invoice detail page supports edit mode for all fields
 - **AI-assisted editing** - Users can describe changes in natural language via AI Edit button
 - **Invoice chat** - `InvoiceChat.svelte` component for chatting about a specific invoice
-- **Chat persistence** - Chat history loads from API on mount via `getChatHistory()`
+- **Chat sessions** - Main chat page has sidebar with session list; sessions auto-created on first message
+- **Session management** - Users can create, rename, delete, and switch between chat sessions
+- **Chat persistence** - Chat history loads from API on mount via `getChatSession()` or `getChatSessions()`
 - **Auth state** - Managed via `$lib/stores/auth.ts` with `getAuthState()`, `initAuth()`, `logout()`
 - **Login page** - `/login` route with login/register toggle, redirects to `/` on success
 - **Route protection** - Layout checks auth state and redirects unauthenticated users to `/login`
