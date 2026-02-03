@@ -91,28 +91,24 @@ export async function processInvoiceUpload(
     const extractedData = await extractInvoiceWithAI(extraction.text, aiServices);
     const validationResult = validateExtractedInvoice(extractedData);
 
-    // Generate summary
+    // Generate summary and display name in parallel for faster processing
+    const [summaryResult, displayNameResult] = await Promise.allSettled([
+      aiServices.chat.generateText(createSummaryPrompt(extractedData), SUMMARY_SYSTEM_PROMPT),
+      aiServices.chat.generateText(createDisplayNamePrompt(extractedData), DISPLAY_NAME_SYSTEM_PROMPT),
+    ]);
+
     let summary: string | null = null;
-    try {
-      const summaryResult = await aiServices.chat.generateText(
-        createSummaryPrompt(extractedData),
-        SUMMARY_SYSTEM_PROMPT
-      );
-      summary = summaryResult.text;
-    } catch (e) {
-      console.error('Summary generation failed:', e);
+    if (summaryResult.status === 'fulfilled') {
+      summary = summaryResult.value.text;
+    } else {
+      console.error('Summary generation failed:', summaryResult.reason);
     }
 
-    // Generate display name
     let displayName: string | null = null;
-    try {
-      const displayNameResult = await aiServices.chat.generateText(
-        createDisplayNamePrompt(extractedData),
-        DISPLAY_NAME_SYSTEM_PROMPT
-      );
-      displayName = displayNameResult.text.trim().slice(0, 100); // Limit to 100 chars
-    } catch (e) {
-      console.error('Display name generation failed:', e);
+    if (displayNameResult.status === 'fulfilled') {
+      displayName = displayNameResult.value.text.trim().slice(0, 100); // Limit to 100 chars
+    } else {
+      console.error('Display name generation failed:', displayNameResult.reason);
       // Fallback to a simple generated name
       const supplier = extractedData.supplier?.name || 'Unknown';
       const invoiceNum = extractedData.invoiceNumber || 'Invoice';

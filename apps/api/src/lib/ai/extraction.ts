@@ -183,6 +183,17 @@ function normalizeExtractedData(raw: Record<string, unknown>): Record<string, un
     return null;
   };
 
+  // Normalize tax rate to decimal (0.20 for 20%)
+  // AI may return 13 (percent) or 0.13 (decimal), we need decimal
+  const normalizeTaxRate = (value: unknown): number | null => {
+    if (value === null || value === undefined) return null;
+    const num = Number(value);
+    if (isNaN(num)) return null;
+    // If value > 1, assume it's a percentage and convert to decimal
+    // e.g., 13 -> 0.13, 20 -> 0.20
+    return num > 1 ? num / 100 : num;
+  };
+
   return {
     invoiceNumber: getField(['invoiceNumber', 'invoiceNo', 'invoiceId', 'number']),
     purchaseOrderNumber: getField(['purchaseOrderNumber', 'poNumber', 'po']),
@@ -192,7 +203,7 @@ function normalizeExtractedData(raw: Record<string, unknown>): Record<string, un
     buyer,
     lineItems,
     subtotal: getField(['subtotal', 'subTotal']),
-    taxRate: getField(['taxRate', 'vatRate']),
+    taxRate: normalizeTaxRate(getField(['taxRate', 'vatRate'])),
     taxAmount: getField(['taxAmount', 'tax', 'vat', 'gst', 'hst']),
     discount: getField(['discount', 'discountAmount']),
     shippingAmount: getField(['shippingAmount', 'shipping', 'freight']),

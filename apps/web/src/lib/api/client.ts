@@ -142,7 +142,18 @@ async function fetchApi<T>(
   }
 }
 
-// Upload
+// Upload a single file
+export async function uploadSingleInvoice(file: File): Promise<ApiResponse<{ results: UploadResult[] }>> {
+  const formData = new FormData();
+  formData.append('files', file);
+  
+  return fetchApi('/api/upload', {
+    method: 'POST',
+    body: formData,
+  });
+}
+
+// Upload multiple files (legacy - sends all at once)
 export async function uploadInvoices(files: File[]): Promise<ApiResponse<{ results: UploadResult[] }>> {
   const formData = new FormData();
   files.forEach(f => formData.append('files', f));
