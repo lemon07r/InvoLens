@@ -4,11 +4,13 @@ import { logger } from 'hono/logger';
 import { secureHeaders } from 'hono/secure-headers';
 import { requestId } from 'hono/request-id';
 
+import auth from './routes/auth';
 import upload from './routes/upload';
 import invoices from './routes/invoices';
 import chat from './routes/chat';
 import exportRoute from './routes/export';
 import health from './routes/health';
+import { requireAuth } from './middleware/auth';
 
 const app = new Hono();
 
@@ -47,12 +49,20 @@ app.notFound((c) => {
   }, 404);
 });
 
-// Routes
+// Public routes (no auth required)
+app.route('/api/auth', auth);
+app.route('/api/health', health);
+
+// Protected routes (auth required)
+app.use('/api/upload/*', requireAuth);
+app.use('/api/invoices/*', requireAuth);
+app.use('/api/chat/*', requireAuth);
+app.use('/api/export/*', requireAuth);
+
 app.route('/api/upload', upload);
 app.route('/api/invoices', invoices);
 app.route('/api/chat', chat);
 app.route('/api/export', exportRoute);
-app.route('/api/health', health);
 
 // Root endpoint
 app.get('/', (c) => {

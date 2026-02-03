@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { afterNavigate } from '$app/navigation';
   import { getInvoices, archiveInvoice, deleteInvoicePermanently, type Invoice } from '$lib/api/client';
   import { formatCurrency, formatDate } from '$lib/utils';
   import Button from '$lib/components/ui/Button.svelte';
@@ -26,8 +27,17 @@
     loading = false;
   }
 
+  // Load data on initial mount
   onMount(() => {
     loadInvoices();
+  });
+
+  // Reload data on subsequent navigations to this page
+  afterNavigate((navigation) => {
+    // Skip if this is the initial navigation (onMount handles it)
+    if (navigation.from) {
+      loadInvoices();
+    }
   });
 
   function handleSearch() {

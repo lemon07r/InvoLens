@@ -27,6 +27,7 @@ async function processFilesWithConcurrency<T, R>(
 // POST /api/upload - Upload PDF(s)
 upload.post('/', async (c) => {
   try {
+    const user = c.get('user');
     const formData = await c.req.formData();
     const files = formData.getAll('files') as File[];
     
@@ -55,7 +56,7 @@ upload.post('/', async (c) => {
       pdfFiles,
       async (file) => {
         const buffer = Buffer.from(await file.arrayBuffer());
-        const result = await processInvoiceUpload(buffer, file.name);
+        const result = await processInvoiceUpload(buffer, file.name, user.workspaceId);
         
         // Generate embeddings asynchronously (don't wait)
         generateChunkEmbeddings(result.invoiceId).catch(err => {

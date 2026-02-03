@@ -3,7 +3,6 @@ import { zValidator } from '@hono/zod-validator';
 import { z } from 'zod';
 import { db } from '../db';
 import { sql } from 'kysely';
-import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
 
 const exportRoute = new Hono();
 
@@ -13,12 +12,28 @@ const exportSchema = z.object({
   dateTo: z.string().optional(),
   supplierIds: z.array(z.string().uuid()).optional(),
   status: z.string().optional(),
+  expandLineItems: z.boolean().optional(), // If true, each line item becomes a separate row
 });
+
+// Helper to safely parse extracted_data (handles both object and string)
+function parseExtractedData(data: unknown): Record<string, unknown> | null {
+  if (!data) return null;
+  if (typeof data === 'object') return data as Record<string, unknown>;
+  if (typeof data === 'string') {
+    try {
+      return JSON.parse(data);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
 
 // POST /api/export - Generate CSV export
 exportRoute.post('/', zValidator('json', exportSchema), async (c) => {
   try {
-    const { fields, dateFrom, dateTo, supplierIds, status } = c.req.valid('json');
+    const user = c.get('user');
+    const { fields, dateFrom, dateTo, supplierIds, status, expandLineItems } = c.req.valid('json');
     
     // Default fields if not specified
     const exportFields = fields || [
@@ -38,7 +53,7 @@ exportRoute.post('/', zValidator('json', exportSchema), async (c) => {
       .selectFrom('invoices')
       .innerJoin('documents', 'documents.id', 'invoices.document_id')
       .leftJoin('suppliers', 'suppliers.id', 'invoices.supplier_id')
-      .where('invoices.workspace_id', '=', DEFAULT_WORKSPACE_ID)
+      .where('invoices.workspace_id', '=', user.workspaceId)
       .where('invoices.status', '!=', 'archived');
 
     if (dateFrom) {
@@ -77,50 +92,116 @@ exportRoute.post('/', zValidator('json', exportSchema), async (c) => {
     const headerMap: Record<string, string> = {
       invoiceNumber: 'Invoice Number',
       supplierName: 'Supplier',
+      supplierAddress: 'Supplier Address',
+      supplierTaxId: 'Supplier Tax ID',
       date: 'Invoice Date',
       dueDate: 'Due Date',
       subtotal: 'Subtotal',
       taxAmount: 'Tax',
+      taxRate: 'Tax Rate',
+      discount: 'Discount',
       total: 'Total',
       currency: 'Currency',
       status: 'Status',
       filename: 'Filename',
       buyerName: 'Buyer',
+      buyerAddress: 'Buyer Address',
+      purchaseOrderNumber: 'PO Number',
+      lineItemCount: 'Line Items',
+      createdAt: 'Created At',
+      // Line item fields (when expandLineItems is true)
+      lineItemDescription: 'Item Description',
+      lineItemQuantity: 'Item Quantity',
+      lineItemUnitPrice: 'Item Unit Price',
+      lineItemTotal: 'Item Total',
     };
     rows.push(exportFields.map(f => headerMap[f] || f));
 
-    // Data rows
-    for (const inv of invoices) {
-      const data = inv.extracted_data as Record<string, unknown> | null;
-      const row = exportFields.map(field => {
+    // Helper function to build a row for an invoice (optionally with line item data)
+    const buildRow = (
+      inv: typeof invoices[0],
+      data: Record<string, unknown> | null,
+      supplier: Record<string, unknown> | undefined,
+      buyer: Record<string, unknown> | undefined,
+      lineItems: unknown[] | undefined,
+      lineItem?: Record<string, unknown>
+    ) => {
+      const total = Number(inv.total_amount) || Number(data?.total) || 0;
+      const taxAmount = Number(data?.taxAmount) || 0;
+      const discount = Number(data?.discount) || 0;
+      const subtotal = data?.subtotal != null ? Number(data.subtotal) : null;
+
+      return exportFields.map(field => {
         switch (field) {
           case 'invoiceNumber':
-            return data?.invoiceNumber as string || '';
+            return String(data?.invoiceNumber ?? '');
           case 'supplierName':
-            return inv.supplier_name || (data?.supplier as Record<string, unknown>)?.name as string || '';
+            return inv.supplier_name || String(supplier?.name ?? '');
+          case 'supplierAddress':
+            return String(supplier?.address ?? '');
+          case 'supplierTaxId':
+            return String(supplier?.taxId ?? '');
           case 'date':
-            return inv.invoice_date?.toISOString().split('T')[0] || data?.date as string || '';
+            return inv.invoice_date?.toISOString().split('T')[0] || String(data?.date ?? '');
           case 'dueDate':
-            return inv.due_date?.toISOString().split('T')[0] || data?.dueDate as string || '';
+            return inv.due_date?.toISOString().split('T')[0] || String(data?.dueDate ?? '');
           case 'subtotal':
-            return String(data?.subtotal ?? '');
+            return subtotal != null ? String(subtotal) : '';
           case 'taxAmount':
-            return String(data?.taxAmount ?? '');
+            return taxAmount > 0 ? String(taxAmount) : '';
+          case 'taxRate':
+            return data?.taxRate != null ? String(data.taxRate) : '';
+          case 'discount':
+            return discount > 0 ? String(discount) : '';
           case 'total':
-            return String(inv.total_amount ?? data?.total ?? '');
+            return total > 0 ? String(total) : '';
           case 'currency':
-            return inv.currency || data?.currency as string || '';
+            return inv.currency || String(data?.currency ?? '');
           case 'status':
             return inv.status;
           case 'filename':
             return inv.filename;
           case 'buyerName':
-            return (data?.buyer as Record<string, unknown>)?.name as string || '';
+            return String(buyer?.name ?? '');
+          case 'buyerAddress':
+            return String(buyer?.address ?? '');
+          case 'purchaseOrderNumber':
+            return String(data?.purchaseOrderNumber ?? '');
+          case 'lineItemCount':
+            return lineItems ? String(lineItems.length) : '0';
+          case 'createdAt':
+            return inv.created_at?.toISOString().split('T')[0] || '';
+          // Line item fields
+          case 'lineItemDescription':
+            return String(lineItem?.description ?? '');
+          case 'lineItemQuantity':
+            return lineItem?.quantity != null ? String(lineItem.quantity) : '';
+          case 'lineItemUnitPrice':
+            return lineItem?.unitPrice != null ? String(lineItem.unitPrice) : '';
+          case 'lineItemTotal':
+            return lineItem?.total != null ? String(lineItem.total) : '';
           default:
             return '';
         }
       });
-      rows.push(row);
+    };
+
+    // Data rows
+    for (const inv of invoices) {
+      const data = parseExtractedData(inv.extracted_data);
+      const supplier = data?.supplier as Record<string, unknown> | undefined;
+      const buyer = data?.buyer as Record<string, unknown> | undefined;
+      const lineItems = data?.lineItems as Record<string, unknown>[] | undefined;
+
+      if (expandLineItems && lineItems && lineItems.length > 0) {
+        // Create one row per line item
+        for (const lineItem of lineItems) {
+          rows.push(buildRow(inv, data, supplier, buyer, lineItems, lineItem));
+        }
+      } else {
+        // Single row per invoice
+        rows.push(buildRow(inv, data, supplier, buyer, lineItems));
+      }
     }
 
     // Convert to CSV string
@@ -158,15 +239,27 @@ exportRoute.get('/fields', (c) => {
       fields: [
         { id: 'invoiceNumber', label: 'Invoice Number' },
         { id: 'supplierName', label: 'Supplier Name' },
+        { id: 'supplierAddress', label: 'Supplier Address' },
+        { id: 'supplierTaxId', label: 'Supplier Tax ID' },
         { id: 'date', label: 'Invoice Date' },
         { id: 'dueDate', label: 'Due Date' },
         { id: 'subtotal', label: 'Subtotal' },
         { id: 'taxAmount', label: 'Tax Amount' },
+        { id: 'taxRate', label: 'Tax Rate (%)' },
+        { id: 'discount', label: 'Discount' },
         { id: 'total', label: 'Total' },
         { id: 'currency', label: 'Currency' },
         { id: 'status', label: 'Status' },
         { id: 'filename', label: 'Filename' },
         { id: 'buyerName', label: 'Buyer Name' },
+        { id: 'buyerAddress', label: 'Buyer Address' },
+        { id: 'purchaseOrderNumber', label: 'PO Number' },
+        { id: 'lineItemCount', label: 'Line Item Count' },
+        { id: 'createdAt', label: 'Created Date' },
+        { id: 'lineItemDescription', label: 'Item Description', lineItemField: true },
+        { id: 'lineItemQuantity', label: 'Item Quantity', lineItemField: true },
+        { id: 'lineItemUnitPrice', label: 'Item Unit Price', lineItemField: true },
+        { id: 'lineItemTotal', label: 'Item Total', lineItemField: true },
       ],
     },
   });

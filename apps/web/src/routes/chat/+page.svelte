@@ -1,14 +1,17 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
-  import { sendChatMessage, clearChatHistory, getChatHistory, type ChatMessage, type ChatSource } from '$lib/api/client';
+  import { sendChatMessage, clearChatHistory, getChatHistory, type ChatMessage, type ChatSource, type ChatMode } from '$lib/api/client';
   import Button from '$lib/components/ui/Button.svelte';
-  import { Send, Trash2, MessageSquare, FileText, Bot, User } from 'lucide-svelte';
+  import MarkdownText from '$lib/components/MarkdownText.svelte';
+  import { Send, Trash2, MessageSquare, FileText, Bot, User, Shield, Sparkles } from 'lucide-svelte';
 
   let messages = $state<ChatMessage[]>([]);
   let input = $state('');
   let loading = $state(false);
   let loadingHistory = $state(true);
   let messagesContainer: HTMLDivElement;
+  let chatMode = $state<ChatMode>('general');
+  let lastSourceIndexMap = $state<Record<number, { invoiceId: string; invoiceNumber?: string }>>({});
 
   onMount(async () => {
     try {
@@ -44,9 +47,12 @@
     
     try {
       const history = messages.slice(0, -1).map(m => ({ role: m.role, content: m.content }));
-      const res = await sendChatMessage(currentInput, history);
+      const res = await sendChatMessage(currentInput, history, undefined, { mode: chatMode });
       
       if (res.success && res.data) {
+        // Store source index map for citation linking
+        lastSourceIndexMap = res.data.sourceIndexMap || {};
+        
         const assistantMessage: ChatMessage = {
           role: 'assistant',
           content: res.data.response,
@@ -87,12 +93,16 @@
 
   function formatSourceLabel(source: ChatSource): string {
     if (source.invoiceNumber) {
-      return `Invoice #${source.invoiceNumber}`;
+      return `[${source.sourceIndex}] Invoice #${source.invoiceNumber}`;
     }
     if (source.supplierName) {
-      return source.supplierName;
+      return `[${source.sourceIndex}] ${source.supplierName}`;
     }
-    return `Invoice ${source.invoiceId.slice(0, 8)}`;
+    return `[${source.sourceIndex}] Invoice ${source.invoiceId.slice(0, 8)}`;
+  }
+
+  function toggleMode() {
+    chatMode = chatMode === 'general' ? 'citation-only' : 'general';
   }
 </script>
 
@@ -108,14 +118,35 @@
         <p class="text-sm text-gray-500">Ask questions about your invoice data</p>
       </div>
     </div>
-    {#if messages.length > 0}
-      <Button variant="ghost" size="sm" onclick={handleClear}>
-        {#snippet children()}
-          <Trash2 class="w-4 h-4 mr-2" />
-          Clear
-        {/snippet}
-      </Button>
-    {/if}
+    <div class="flex items-center gap-2">
+      <!-- Mode Toggle -->
+      <button
+        onclick={toggleMode}
+        class="flex items-center gap-2 px-3 py-1.5 text-sm rounded-lg transition-colors {chatMode === 'citation-only' 
+          ? 'bg-amber-100 text-amber-700 hover:bg-amber-200' 
+          : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}"
+        title={chatMode === 'citation-only' 
+          ? 'Citation-Only Mode: AI only makes claims it can cite from sources' 
+          : 'General Mode: AI can provide broader assistance'}
+      >
+        {#if chatMode === 'citation-only'}
+          <Shield class="w-4 h-4" />
+          <span>Strict</span>
+        {:else}
+          <Sparkles class="w-4 h-4" />
+          <span>General</span>
+        {/if}
+      </button>
+      
+      {#if messages.length > 0}
+        <Button variant="ghost" size="sm" onclick={handleClear}>
+          {#snippet children()}
+            <Trash2 class="w-4 h-4 mr-2" />
+            Clear
+          {/snippet}
+        </Button>
+      {/if}
+    </div>
   </div>
 
   <!-- Messages -->
@@ -175,7 +206,15 @@
                 ? 'bg-primary-600 text-white rounded-br-md' 
                 : 'bg-white border border-gray-200 text-gray-900 rounded-bl-md'}"
             >
-              <p class="whitespace-pre-wrap">{message.content}</p>
+              {#if message.role === 'assistant'}
+                <MarkdownText 
+                  text={message.content} 
+                  sources={message.sources || []} 
+                  sourceIndexMap={lastSourceIndexMap}
+                />
+              {:else}
+                <p class="whitespace-pre-wrap">{message.content}</p>
+              {/if}
             </div>
             
             {#if message.sources && message.sources.length > 0}

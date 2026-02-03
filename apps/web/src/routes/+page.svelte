@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { afterNavigate } from '$app/navigation';
   import { getInvoices, checkHealth } from '$lib/api/client';
   import { formatCurrency, formatDate, getStatusColor } from '$lib/utils';
   import Button from '$lib/components/ui/Button.svelte';
@@ -17,7 +18,9 @@
   let recentInvoices = $state<any[]>([]);
   let healthStatus = $state<'healthy' | 'unhealthy' | 'checking'>('checking');
 
-  onMount(async () => {
+  async function loadDashboardData() {
+    loading = true;
+    
     // Check health
     const healthRes = await checkHealth();
     healthStatus = healthRes.success && healthRes.data?.status === 'healthy' ? 'healthy' : 'unhealthy';
@@ -26,15 +29,35 @@
     const res = await getInvoices({ pageSize: 5 });
     if (res.success && res.data) {
       recentInvoices = res.data.items;
-      stats.total = res.data.total;
       
-      // Calculate stats from recent invoices (simplified)
-      stats.validated = recentInvoices.filter(i => i.status === 'validated').length;
-      stats.pending = recentInvoices.filter(i => ['uploaded', 'extracting', 'extracted'].includes(i.status)).length;
-      stats.failed = recentInvoices.filter(i => i.status === 'failed').length;
+      // Use status counts from API (counts all invoices, not just recent ones)
+      if (res.data.statusCounts) {
+        stats.total = res.data.statusCounts.total;
+        stats.validated = res.data.statusCounts.validated;
+        stats.pending = res.data.statusCounts.pending;
+        stats.failed = res.data.statusCounts.failed;
+      } else {
+        // Fallback to total from pagination
+        stats.total = res.data.total;
+      }
+      
+      // Calculate total amount from recent invoices (this is still a sample)
       stats.totalAmount = recentInvoices.reduce((sum, i) => sum + (parseFloat(i.total_amount) || 0), 0);
     }
     loading = false;
+  }
+
+  // Load data on initial mount
+  onMount(() => {
+    loadDashboardData();
+  });
+
+  // Reload data on subsequent navigations to this page
+  afterNavigate((navigation) => {
+    // Skip if this is the initial navigation (onMount handles it)
+    if (navigation.from) {
+      loadDashboardData();
+    }
   });
 
   function getStatusBadgeVariant(status: string): 'success' | 'warning' | 'error' | 'info' | 'default' {

@@ -1,28 +1,22 @@
 <script lang="ts">
-  import { uploadSingleInvoice, type UploadResult } from '$lib/api/client';
   import { formatCurrency } from '$lib/utils';
   import Button from '$lib/components/ui/Button.svelte';
   import Badge from '$lib/components/ui/Badge.svelte';
   import { Upload, X, FileText, CheckCircle, AlertCircle, AlertTriangle, Loader2 } from 'lucide-svelte';
+  import { getUploadState, addFiles, removeFile, clearCompleted, startUpload } from '$lib/stores/upload.svelte';
 
-  interface FileWithStatus {
-    file: File;
-    status: 'pending' | 'uploading' | 'completed' | 'failed';
-    result?: UploadResult;
-    error?: string;
-  }
+  // Get shared upload state
+  const uploadState = getUploadState();
 
-  let filesWithStatus = $state<FileWithStatus[]>([]);
-  let uploading = $state(false);
   let dragOver = $state(false);
   let fileInputElement = $state<HTMLInputElement | null>(null);
 
-  // Computed: files that are pending (not yet processed)
-  let pendingFiles = $derived(filesWithStatus.filter(f => f.status === 'pending'));
-  // Computed: files that have been processed (completed or failed)
-  let processedFiles = $derived(filesWithStatus.filter(f => f.status === 'completed' || f.status === 'failed'));
-  // Computed: current file being uploaded
-  let currentUploadingFile = $derived(filesWithStatus.find(f => f.status === 'uploading'));
+  // Derived values from shared state
+  let filesWithStatus = $derived(uploadState.filesWithStatus);
+  let uploading = $derived(uploadState.uploading);
+  let pendingFiles = $derived(uploadState.pendingFiles);
+  let processedFiles = $derived(uploadState.processedFiles);
+  let currentUploadingFile = $derived(uploadState.currentUploadingFile);
 
   // Use $effect to attach native event listener for better compatibility with programmatic file setting
   $effect(() => {
@@ -45,69 +39,8 @@
     addFiles(dropped);
   }
 
-  function addFiles(newFiles: File[]) {
-    // Filter by MIME type or file extension (some browsers don't set MIME type correctly)
-    const pdfs = newFiles.filter(f => 
-      f.type === 'application/pdf' || f.name.toLowerCase().endsWith('.pdf')
-    );
-    const newFilesWithStatus: FileWithStatus[] = pdfs.map(file => ({
-      file,
-      status: 'pending',
-    }));
-    filesWithStatus = [...filesWithStatus, ...newFilesWithStatus];
-  }
-
-  function removeFile(index: number) {
-    const fileToRemove = filesWithStatus[index];
-    // Only allow removing pending files
-    if (fileToRemove.status === 'pending') {
-      filesWithStatus = filesWithStatus.filter((_, i) => i !== index);
-    }
-  }
-
-  function clearCompleted() {
-    filesWithStatus = filesWithStatus.filter(f => f.status === 'pending' || f.status === 'uploading');
-  }
-
   async function upload() {
-    if (pendingFiles.length === 0) return;
-    
-    uploading = true;
-    
-    // Process files one by one
-    for (let i = 0; i < filesWithStatus.length; i++) {
-      const fileWithStatus = filesWithStatus[i];
-      if (fileWithStatus.status !== 'pending') continue;
-      
-      // Update status to uploading
-      filesWithStatus[i] = { ...fileWithStatus, status: 'uploading' };
-      
-      try {
-        const res = await uploadSingleInvoice(fileWithStatus.file);
-        if (res.success && res.data && res.data.results.length > 0) {
-          const result = res.data.results[0];
-          filesWithStatus[i] = {
-            ...fileWithStatus,
-            status: 'completed',
-            result,
-          };
-        } else {
-          filesWithStatus[i] = {
-            ...fileWithStatus,
-            status: 'failed',
-            error: res.error?.message || 'Upload failed',
-          };
-        }
-      } catch (error) {
-        filesWithStatus[i] = {
-          ...fileWithStatus,
-          status: 'failed',
-          error: error instanceof Error ? error.message : 'Upload failed',
-        };
-      }
-    }
-    
-    uploading = false;
+    await startUpload();
   }
 
   function formatFileSize(bytes: number): string {
@@ -216,7 +149,7 @@
         </Button>
       </div>
       <ul class="divide-y divide-gray-200">
-        {#each filesWithStatus as fileWithStatus, index}
+        {#each filesWithStatus as fileWithStatus}
           {#if fileWithStatus.status === 'pending'}
             <li class="p-4 flex items-center justify-between">
               <div class="flex items-center gap-3">
@@ -227,7 +160,7 @@
                 </div>
               </div>
               <button
-                onclick={() => removeFile(index)}
+                onclick={() => removeFile(fileWithStatus.id)}
                 class="p-2 text-gray-400 hover:text-gray-600 rounded-lg hover:bg-gray-100"
                 disabled={uploading}
               >

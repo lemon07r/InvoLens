@@ -9,6 +9,12 @@ export interface ApiResponse<T> {
   };
 }
 
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string | null;
+}
+
 export interface Invoice {
   id: string;
   status: string;
@@ -72,6 +78,12 @@ export interface InvoiceListResponse {
   page: number;
   pageSize: number;
   totalPages: number;
+  statusCounts?: {
+    validated: number;
+    pending: number;
+    failed: number;
+    total: number;
+  };
 }
 
 export interface UploadResult {
@@ -95,19 +107,24 @@ export interface ChatMessage {
 }
 
 export interface ChatSource {
-  chunkId: string;
+  sourceIndex: number;
   invoiceId: string;
-  text: string;
+  invoiceNumber?: string;
+  supplierName?: string;
   page: number | null;
   chunkType: string;
   relevanceScore: number;
-  invoiceNumber?: string;
-  supplierName?: string;
+  excerpt: string;
 }
+
+export type ChatMode = 'general' | 'citation-only';
 
 export interface ChatResponse {
   response: string;
   sources: ChatSource[];
+  sourceIndexMap: Record<number, { invoiceId: string; invoiceNumber?: string }>;
+  toolsUsed?: string[];
+  mode: ChatMode;
 }
 
 export interface ExportField {
@@ -124,6 +141,7 @@ async function fetchApi<T>(
   try {
     const res = await fetch(url, {
       ...options,
+      credentials: 'include',
       headers: {
         ...options?.headers,
       },
@@ -232,15 +250,27 @@ export async function requestAIEdit(
 }
 
 // Chat
+export interface ChatRequestOptions {
+  mode?: ChatMode;
+  useTools?: boolean;
+}
+
 export async function sendChatMessage(
   message: string,
   history: Array<{ role: string; content: string }>,
-  invoiceId?: string
+  invoiceId?: string,
+  options?: ChatRequestOptions
 ): Promise<ApiResponse<ChatResponse>> {
   return fetchApi('/api/chat', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ message, history, invoiceId }),
+    body: JSON.stringify({ 
+      message, 
+      history, 
+      invoiceId,
+      mode: options?.mode ?? 'general',
+      useTools: options?.useTools ?? true,
+    }),
   });
 }
 
@@ -264,12 +294,14 @@ export async function exportInvoices(params: {
   dateFrom?: string;
   dateTo?: string;
   status?: string;
+  expandLineItems?: boolean;
 }): Promise<Blob | null> {
   const url = `${API_BASE}/api/export`;
   
   try {
     const res = await fetch(url, {
       method: 'POST',
+      credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
@@ -291,4 +323,38 @@ export async function checkHealth(): Promise<ApiResponse<{
   checks: Record<string, { status: string; latency?: number }>;
 }>> {
   return fetchApi('/api/health');
+}
+
+// Auth
+export async function login(
+  email: string,
+  password: string
+): Promise<ApiResponse<{ user: AuthUser }>> {
+  return fetchApi('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  });
+}
+
+export async function register(
+  email: string,
+  password: string,
+  name?: string
+): Promise<ApiResponse<{ user: AuthUser }>> {
+  return fetchApi('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password, name }),
+  });
+}
+
+export async function logout(): Promise<ApiResponse<{ message: string }>> {
+  return fetchApi('/api/auth/logout', {
+    method: 'POST',
+  });
+}
+
+export async function getCurrentUser(): Promise<ApiResponse<{ user: AuthUser }>> {
+  return fetchApi('/api/auth/me');
 }

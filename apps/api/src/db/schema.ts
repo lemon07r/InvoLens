@@ -96,6 +96,34 @@ export type ChatMessage = Selectable<ChatMessagesTable>;
 export type NewChatMessage = Insertable<ChatMessagesTable>;
 export type ChatMessageUpdate = Updateable<ChatMessagesTable>;
 
+// Users table
+export interface UsersTable {
+  id: Generated<string>;
+  email: string;
+  password_hash: string;
+  name: string | null;
+  workspace_id: string;
+  created_at: Generated<Date>;
+  updated_at: Generated<Date>;
+}
+
+export type User = Selectable<UsersTable>;
+export type NewUser = Insertable<UsersTable>;
+export type UserUpdate = Updateable<UsersTable>;
+
+// Sessions table
+export interface SessionsTable {
+  id: Generated<string>;
+  user_id: string;
+  token: string;
+  expires_at: Date;
+  created_at: Generated<Date>;
+}
+
+export type Session = Selectable<SessionsTable>;
+export type NewSession = Insertable<SessionsTable>;
+export type SessionUpdate = Updateable<SessionsTable>;
+
 // Database interface
 export interface Database {
   suppliers: SuppliersTable;
@@ -104,4 +132,6 @@ export interface Database {
   invoice_chunks: InvoiceChunksTable;
   invoice_embeddings: InvoiceEmbeddingsTable;
   chat_messages: ChatMessagesTable;
+  users: UsersTable;
+  sessions: SessionsTable;
 }

@@ -1,7 +1,10 @@
 import { sql } from 'kysely';
+import { generateText } from 'ai';
+import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
 import { db } from '../db';
 import { getAIServices, type AIServices } from '../lib/ai';
-import { CHAT_SYSTEM_PROMPT, createChatContextPrompt } from '../lib/ai/prompts';
+import { getChatSystemPrompt, createChatContextPrompt, sanitizeUserMessage, type ChatMode } from '../lib/ai/prompts';
+import { getChatTools } from '../lib/ai/tools';
 import { DEFAULT_WORKSPACE_ID } from '../lib/constants';
 
 interface RetrievalOptions {
@@ -130,6 +133,13 @@ export async function retrieveWithReranking(
 interface ChatResponse {
   response: string;
   sources: RetrievedChunk[];
+  toolsUsed?: string[];
+  securityWarnings?: string[];
+}
+
+export interface ChatOptions {
+  mode?: ChatMode;
+  useTools?: boolean;
 }
 
 // Timeout wrapper for async operations
@@ -144,10 +154,18 @@ export async function chatWithInvoices(
   userMessage: string,
   history: { role: 'user' | 'assistant'; content: string }[] = [],
   workspaceId: string = DEFAULT_WORKSPACE_ID,
-  invoiceId?: string
+  invoiceId?: string,
+  options: ChatOptions = {}
 ): Promise<ChatResponse> {
+  const { mode = 'general', useTools = true } = options;
   const aiServices = getAIServices();
   const CHAT_TIMEOUT_MS = parseInt(process.env.CHAT_TIMEOUT_MS || '45000'); // 45s default
+
+  // Security: Sanitize user input and log warnings
+  const { warnings: securityWarnings } = sanitizeUserMessage(userMessage);
+  if (securityWarnings.length > 0) {
+    console.warn('[RAG] Security warnings for message:', securityWarnings);
+  }
 
   // Retrieve relevant chunks (with timeout - embedding API can be slow)
   const RETRIEVAL_TIMEOUT_MS = parseInt(process.env.RETRIEVAL_TIMEOUT_MS || '30000'); // 30s default
@@ -163,7 +181,7 @@ export async function chatWithInvoices(
     'Retrieval'
   );
 
-  // Build context from chunks
+  // Build context from chunks with source numbers for citation
   const context = chunks
     .map((c, i) => {
       const header = `[Source ${i + 1}] Invoice: ${c.invoiceNumber || c.invoiceId}${c.supplierName ? ` (${c.supplierName})` : ''}${c.page ? `, Page ${c.page}` : ''}`;
@@ -171,16 +189,52 @@ export async function chatWithInvoices(
     })
     .join('\n\n---\n\n');
 
-  // Build messages
+  // Build messages with mode-specific system prompt
+  const systemPrompt = getChatSystemPrompt(mode);
   const messages: { role: 'user' | 'assistant' | 'system'; content: string }[] = [
-    { role: 'system', content: CHAT_SYSTEM_PROMPT },
+    { role: 'system', content: systemPrompt },
     ...history,
-    { role: 'user', content: createChatContextPrompt(context, userMessage) },
+    { role: 'user', content: createChatContextPrompt(context, userMessage, mode) },
   ];
 
-  // Chat with timeout
+  // Get tools if enabled (bound to workspace)
+  // Note: Tools are typed as 'any' to work around AI SDK v6 type complexity
+  const tools = useTools ? getChatTools(workspaceId) as Record<string, unknown> : undefined;
+  
+  // Create provider for tool-enabled chat
+  const chatBaseURL = process.env.CHAT_BASE_URL || 'https://ai.nahcrof.com/v1';
+  const chatApiKey = process.env.CHAT_API_KEY || '';
+  const chatModel = process.env.CHAT_MODEL || 'kimi-k2.5';
+  
+  const provider = createOpenAICompatible({
+    name: 'chat-provider',
+    baseURL: chatBaseURL,
+    apiKey: chatApiKey,
+  });
+
+  const model = provider.chatModel(chatModel);
+
+  // Chat with tools and timeout
+  const toolsUsed: string[] = [];
+  
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const generateOptions: any = {
+    model,
+    messages,
+    tools,
+    maxSteps: 5, // Allow up to 5 tool call steps
+    onStepFinish: ({ toolCalls }: { toolCalls?: Array<{ toolName: string }> }) => {
+      if (toolCalls) {
+        for (const call of toolCalls) {
+          toolsUsed.push(call.toolName);
+          console.log(`[RAG] Tool called: ${call.toolName}`);
+        }
+      }
+    },
+  };
+  
   const result = await withTimeout(
-    aiServices.chat.chat(messages),
+    generateText(generateOptions),
     CHAT_TIMEOUT_MS,
     'AI chat'
   );
@@ -188,6 +242,8 @@ export async function chatWithInvoices(
   return {
     response: result.text,
     sources: chunks,
+    toolsUsed: toolsUsed.length > 0 ? toolsUsed : undefined,
+    securityWarnings: securityWarnings.length > 0 ? securityWarnings : undefined,
   };
 }
 

@@ -19,8 +19,9 @@ const listQuerySchema = z.object({
 // GET /api/invoices - List invoices
 invoices.get('/', zValidator('query', listQuerySchema), async (c) => {
   try {
+    const user = c.get('user');
     const { page, pageSize, status, supplierId } = c.req.valid('query');
-    const result = await listInvoices(undefined, { page, pageSize, status, supplierId });
+    const result = await listInvoices(user.workspaceId, { page, pageSize, status, supplierId });
     
     return c.json({
       success: true,
@@ -38,8 +39,9 @@ invoices.get('/', zValidator('query', listQuerySchema), async (c) => {
 // GET /api/invoices/:id - Get single invoice
 invoices.get('/:id', async (c) => {
   try {
+    const user = c.get('user');
     const id = c.req.param('id');
-    const invoice = await getInvoice(id);
+    const invoice = await getInvoice(id, user.workspaceId);
     
     if (!invoice) {
       return c.json({
@@ -71,10 +73,11 @@ const updateSchema = z.object({
 // PATCH /api/invoices/:id - Update invoice
 invoices.patch('/:id', zValidator('json', updateSchema), async (c) => {
   try {
+    const user = c.get('user');
     const id = c.req.param('id');
     const updates = c.req.valid('json');
     
-    const existing = await getInvoice(id);
+    const existing = await getInvoice(id, user.workspaceId);
     if (!existing) {
       return c.json({
         success: false,
@@ -99,7 +102,7 @@ invoices.patch('/:id', zValidator('json', updateSchema), async (c) => {
       .where('id', '=', id)
       .execute();
     
-    const updated = await getInvoice(id);
+    const updated = await getInvoice(id, user.workspaceId);
     
     return c.json({
       success: true,
@@ -118,10 +121,11 @@ invoices.patch('/:id', zValidator('json', updateSchema), async (c) => {
 // Query param: ?permanent=true for hard delete
 invoices.delete('/:id', async (c) => {
   try {
+    const user = c.get('user');
     const id = c.req.param('id');
     const permanent = c.req.query('permanent') === 'true';
     
-    const existing = await getInvoice(id);
+    const existing = await getInvoice(id, user.workspaceId);
     if (!existing) {
       return c.json({
         success: false,
@@ -214,9 +218,10 @@ invoices.delete('/:id', async (c) => {
 // POST /api/invoices/:id/reprocess - Re-run AI extraction
 invoices.post('/:id/reprocess', async (c) => {
   try {
+    const user = c.get('user');
     const id = c.req.param('id');
     
-    const result = await reprocessInvoice(id);
+    const result = await reprocessInvoice(id, user.workspaceId);
     
     // Regenerate embeddings
     generateChunkEmbeddings(id).catch(err => {
@@ -248,10 +253,11 @@ const aiEditSchema = z.object({
 // POST /api/invoices/:id/ai-edit - Get AI-suggested edits for invoice fields
 invoices.post('/:id/ai-edit', zValidator('json', aiEditSchema), async (c) => {
   try {
+    const user = c.get('user');
     const id = c.req.param('id');
     const { instruction, currentData } = c.req.valid('json');
     
-    const existing = await getInvoice(id);
+    const existing = await getInvoice(id, user.workspaceId);
     if (!existing) {
       return c.json({
         success: false,

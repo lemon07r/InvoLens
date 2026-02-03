@@ -81,6 +81,13 @@ Frontend: Set `PUBLIC_API_URL` in `apps/web/.env`.
 ## API Endpoints
 
 ```
+# Auth (public)
+POST   /api/auth/register       # Register new user (email, password, name?)
+POST   /api/auth/login          # Login (email, password) - sets session cookie
+POST   /api/auth/logout         # Logout - clears session
+GET    /api/auth/me             # Get current user
+
+# Protected routes (require authentication)
 POST   /api/upload              # Upload PDF(s)
 GET    /api/invoices            # List invoices (paginated)
 GET    /api/invoices/:id        # Get single invoice
@@ -90,13 +97,14 @@ DELETE /api/invoices/:id?permanent=true  # Permanently delete
 POST   /api/invoices/:id/reprocess  # Re-run AI extraction
 POST   /api/invoices/:id/ai-edit    # AI-assisted field editing
 
-POST   /api/chat                # Chat with RAG (optional invoiceId for single invoice)
+POST   /api/chat                # Chat with RAG (optional invoiceId, mode, useTools)
 GET    /api/chat/history        # Get chat history
 DELETE /api/chat/history        # Clear history
 
 POST   /api/export              # Generate CSV export
 GET    /api/export/fields       # Get available export fields
 
+# Public
 GET    /api/health              # Health check
 ```
 
@@ -111,6 +119,12 @@ GET    /api/health              # Health check
 - **Zod schema** - `.nullable()` accepts null, `.optional()` accepts undefined - they differ
 - **Parallel processing** - Upload uses `Promise.allSettled` with configurable concurrency
 - **Single invoice chat** - Pass `invoiceId` to `/api/chat` to filter RAG to one invoice
+- **Authentication** - Cookie-based sessions with Argon2id password hashing (Bun.password)
+- **Auth middleware** - `requireAuth` middleware protects routes, sets `c.get('user')` in context
+- **Session duration** - 7 days, stored in `sessions` table with expiry cleanup
+- **AI Tools** - 6 tools in `lib/ai/tools.ts` give AI direct DB access (calculator, findExtremeInvoice, aggregateSpending, getInvoiceDetails, searchInvoices, analyzeLineItems)
+- **Chat modes** - `general` (flexible) and `citation-only` (strict, requires citations for all claims)
+- **Security** - Prompt injection detection in `lib/ai/prompts.ts`, tools are workspace-scoped
 
 ### Frontend
 - **Svelte 5 runes** - Uses `$state`, `$effect`, `$props` (not Svelte 4 stores)
@@ -121,6 +135,12 @@ GET    /api/health              # Health check
 - **AI-assisted editing** - Users can describe changes in natural language via AI Edit button
 - **Invoice chat** - `InvoiceChat.svelte` component for chatting about a specific invoice
 - **Chat persistence** - Chat history loads from API on mount via `getChatHistory()`
+- **Auth state** - Managed via `$lib/stores/auth.ts` with `getAuthState()`, `initAuth()`, `logout()`
+- **Login page** - `/login` route with login/register toggle, redirects to `/` on success
+- **Route protection** - Layout checks auth state and redirects unauthenticated users to `/login`
+- **Markdown rendering** - `MarkdownText.svelte` renders AI responses with proper formatting (lists, code, tables, etc.)
+- **Citation links** - `[Source N]` in AI responses become clickable links to referenced invoices
+- **Chat mode toggle** - Both main chat and invoice chat have General/Strict mode toggle button
 
 ## Testing
 

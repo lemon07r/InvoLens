@@ -1,8 +1,9 @@
 <script lang="ts">
   import { tick } from 'svelte';
-  import { sendChatMessage, type ChatMessage } from '$lib/api/client';
+  import { sendChatMessage, type ChatMessage, type ChatMode } from '$lib/api/client';
   import Button from '$lib/components/ui/Button.svelte';
-  import { Send, MessageSquare, Bot, User, ChevronDown, ChevronUp } from 'lucide-svelte';
+  import MarkdownText from '$lib/components/MarkdownText.svelte';
+  import { Send, MessageSquare, Bot, User, ChevronDown, ChevronUp, Shield, Sparkles } from 'lucide-svelte';
 
   interface Props {
     invoiceId: string;
@@ -15,7 +16,9 @@
   let input = $state('');
   let loading = $state(false);
   let expanded = $state(false);
+  let chatMode = $state<ChatMode>('general');
   let messagesContainer: HTMLDivElement;
+  let lastSourceIndexMap = $state<Record<number, { invoiceId: string; invoiceNumber?: string }>>({}); 
 
   async function scrollToBottom() {
     await tick();
@@ -40,9 +43,12 @@
     
     try {
       const history = messages.slice(0, -1).map(m => ({ role: m.role, content: m.content }));
-      const res = await sendChatMessage(currentInput, history, invoiceId);
+      const res = await sendChatMessage(currentInput, history, invoiceId, { mode: chatMode });
       
       if (res.success && res.data) {
+        // Store source index map for citation linking
+        lastSourceIndexMap = res.data.sourceIndexMap || {};
+        
         const assistantMessage: ChatMessage = {
           role: 'assistant',
           content: res.data.response,
@@ -80,24 +86,47 @@
     'What are the line items?',
     'When is this due?',
   ];
+
+  function toggleMode() {
+    chatMode = chatMode === 'general' ? 'citation-only' : 'general';
+  }
 </script>
 
 <div class="bg-white rounded-xl border border-gray-200 overflow-hidden">
   <!-- Header -->
-  <button
-    onclick={() => expanded = !expanded}
-    class="w-full p-4 flex items-center justify-between hover:bg-gray-50 transition-colors"
-  >
-    <div class="flex items-center gap-2">
+  <div class="p-4 flex items-center justify-between border-b border-gray-100">
+    <button
+      onclick={() => expanded = !expanded}
+      class="flex items-center gap-2 hover:opacity-80 transition-opacity"
+    >
       <MessageSquare class="w-5 h-5 text-primary-600" />
       <h2 class="text-lg font-semibold text-gray-900">Chat about this Invoice</h2>
-    </div>
-    {#if expanded}
-      <ChevronUp class="w-5 h-5 text-gray-400" />
-    {:else}
-      <ChevronDown class="w-5 h-5 text-gray-400" />
-    {/if}
-  </button>
+      {#if expanded}
+        <ChevronUp class="w-5 h-5 text-gray-400" />
+      {:else}
+        <ChevronDown class="w-5 h-5 text-gray-400" />
+      {/if}
+    </button>
+    
+    <!-- Mode Toggle -->
+    <button
+      onclick={toggleMode}
+      class="flex items-center gap-1.5 px-2.5 py-1 text-xs rounded-lg transition-colors {chatMode === 'citation-only' 
+        ? 'bg-amber-100 text-amber-700 hover:bg-amber-200' 
+        : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}"
+      title={chatMode === 'citation-only' 
+        ? 'Citation-Only Mode: AI only makes claims it can cite from sources' 
+        : 'General Mode: AI can provide broader assistance'}
+    >
+      {#if chatMode === 'citation-only'}
+        <Shield class="w-3.5 h-3.5" />
+        <span>Strict</span>
+      {:else}
+        <Sparkles class="w-3.5 h-3.5" />
+        <span>General</span>
+      {/if}
+    </button>
+  </div>
 
   {#if expanded}
     <!-- Messages -->
@@ -142,7 +171,15 @@
                   ? 'bg-primary-600 text-white' 
                   : 'bg-white border border-gray-200 text-gray-900'}"
               >
-                <p class="whitespace-pre-wrap">{message.content}</p>
+                {#if message.role === 'assistant'}
+                  <MarkdownText 
+                    text={message.content} 
+                    sources={message.sources || []} 
+                    sourceIndexMap={lastSourceIndexMap}
+                  />
+                {:else}
+                  <p class="whitespace-pre-wrap">{message.content}</p>
+                {/if}
               </div>
             </div>
           </div>

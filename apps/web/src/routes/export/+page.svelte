@@ -11,6 +11,7 @@
   let dateFrom = $state('');
   let dateTo = $state('');
   let statusFilter = $state('');
+  let expandLineItems = $state(true);
 
   onMount(async () => {
     const res = await getExportFields();
@@ -51,6 +52,7 @@
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
         status: statusFilter || undefined,
+        expandLineItems,
       });
       
       if (blob) {
@@ -167,6 +169,51 @@
               <option value="failed">Failed</option>
             </select>
           </div>
+        </div>
+      </div>
+
+      <!-- Export Mode -->
+      <div class="bg-white rounded-xl border border-gray-200 p-6">
+        <h2 class="text-lg font-semibold text-gray-900 mb-4">Export Mode</h2>
+        
+        <div class="space-y-3">
+          <button
+            onclick={() => expandLineItems = true}
+            class="w-full flex items-start gap-3 p-3 rounded-lg border transition-colors text-left {expandLineItems
+              ? 'border-primary-500 bg-primary-50'
+              : 'border-gray-200 hover:border-gray-300'}"
+          >
+            <div class="w-5 h-5 rounded-full border-2 flex items-center justify-center mt-0.5 {expandLineItems
+              ? 'border-primary-600'
+              : 'border-gray-300'}">
+              {#if expandLineItems}
+                <div class="w-2.5 h-2.5 rounded-full bg-primary-600"></div>
+              {/if}
+            </div>
+            <div>
+              <span class="text-sm font-medium text-gray-900">Combined Line Items</span>
+              <p class="text-xs text-gray-500 mt-0.5">One row per line item from all invoices - ideal for detailed analysis</p>
+            </div>
+          </button>
+
+          <button
+            onclick={() => expandLineItems = false}
+            class="w-full flex items-start gap-3 p-3 rounded-lg border transition-colors text-left {!expandLineItems
+              ? 'border-primary-500 bg-primary-50'
+              : 'border-gray-200 hover:border-gray-300'}"
+          >
+            <div class="w-5 h-5 rounded-full border-2 flex items-center justify-center mt-0.5 {!expandLineItems
+              ? 'border-primary-600'
+              : 'border-gray-300'}">
+              {#if !expandLineItems}
+                <div class="w-2.5 h-2.5 rounded-full bg-primary-600"></div>
+              {/if}
+            </div>
+            <div>
+              <span class="text-sm font-medium text-gray-900">Invoice Summary</span>
+              <p class="text-xs text-gray-500 mt-0.5">One row per invoice - totals and metadata only</p>
+            </div>
+          </button>
         </div>
       </div>
 

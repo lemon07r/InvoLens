@@ -371,7 +371,7 @@ export async function listInvoices(
     query = query.where('invoices.supplier_id', '=', supplierId);
   }
 
-  const [items, countResult] = await Promise.all([
+  const [items, countResult, statusCountsResult] = await Promise.all([
     query
       .select([
         'invoices.id',
@@ -393,16 +393,35 @@ export async function listInvoices(
     query
       .select(sql<number>`count(*)::int`.as('count'))
       .executeTakeFirst(),
+    // Get status counts for all invoices in workspace (not filtered by status/supplier)
+    db
+      .selectFrom('invoices')
+      .where('workspace_id', '=', workspaceId)
+      .select([
+        sql<number>`count(*) filter (where status = 'validated')::int`.as('validated'),
+        sql<number>`count(*) filter (where status in ('uploaded', 'extracting', 'extracted'))::int`.as('pending'),
+        sql<number>`count(*) filter (where status = 'failed')::int`.as('failed'),
+        sql<number>`count(*)::int`.as('total'),
+      ])
+      .executeTakeFirst(),
   ]);
 
   const total = countResult?.count ?? 0;
+  const totalPages = Math.ceil(total / pageSize);
 
   return {
     items,
     total,
     page,
     pageSize,
+    totalPages,
     hasMore: offset + items.length < total,
+    statusCounts: {
+      validated: statusCountsResult?.validated ?? 0,
+      pending: statusCountsResult?.pending ?? 0,
+      failed: statusCountsResult?.failed ?? 0,
+      total: statusCountsResult?.total ?? 0,
+    },
   };
 }
 
