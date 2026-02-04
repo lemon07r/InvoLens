@@ -325,4 +325,281 @@ Return the corrected invoice data as JSON:`;
   }
 });
 
+// Bulk operations schema
+const bulkDeleteSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(100),
+  permanent: z.boolean().default(false),
+});
+
+// POST /api/invoices/bulk/delete - Bulk delete/archive invoices
+invoices.post('/bulk/delete', zValidator('json', bulkDeleteSchema), async (c) => {
+  try {
+    const user = c.get('user');
+    const { ids, permanent } = c.req.valid('json');
+
+    const results: { id: string; success: boolean; error?: string }[] = [];
+
+    for (const id of ids) {
+      try {
+        const existing = await getInvoice(id, user.workspaceId);
+        if (!existing) {
+          results.push({ id, success: false, error: 'Not found' });
+          continue;
+        }
+
+        if (permanent) {
+          // Hard delete
+          await db
+            .deleteFrom('invoice_embeddings')
+            .where('chunk_id', 'in',
+              db.selectFrom('invoice_chunks')
+                .where('invoice_id', '=', id)
+                .select('id')
+            )
+            .execute();
+
+          await db.deleteFrom('invoice_chunks').where('invoice_id', '=', id).execute();
+          await db.deleteFrom('invoices').where('id', '=', id).execute();
+        } else {
+          // Soft delete (archive)
+          await db
+            .updateTable('invoices')
+            .set({ status: 'archived', updated_at: new Date() })
+            .where('id', '=', id)
+            .execute();
+        }
+
+        results.push({ id, success: true });
+      } catch (err) {
+        results.push({ id, success: false, error: 'Delete failed' });
+      }
+    }
+
+    const successCount = results.filter(r => r.success).length;
+
+    return c.json({
+      success: true,
+      data: {
+        processed: results.length,
+        succeeded: successCount,
+        failed: results.length - successCount,
+        results,
+      },
+    });
+  } catch (error) {
+    console.error('Bulk delete error:', error);
+    return c.json({
+      success: false,
+      error: { code: 'BULK_DELETE_ERROR', message: 'Failed to perform bulk delete' },
+    }, 500);
+  }
+});
+
+// Bulk status update schema
+const bulkStatusSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(100),
+  status: z.enum(['validated', 'archived']),
+});
+
+// POST /api/invoices/bulk/status - Bulk update invoice status
+invoices.post('/bulk/status', zValidator('json', bulkStatusSchema), async (c) => {
+  try {
+    const user = c.get('user');
+    const { ids, status } = c.req.valid('json');
+
+    const result = await db
+      .updateTable('invoices')
+      .set({ status, updated_at: new Date() })
+      .where('id', 'in', ids)
+      .where('workspace_id', '=', user.workspaceId)
+      .executeTakeFirst();
+
+    return c.json({
+      success: true,
+      data: {
+        updated: Number(result.numUpdatedRows),
+      },
+    });
+  } catch (error) {
+    console.error('Bulk status update error:', error);
+    return c.json({
+      success: false,
+      error: { code: 'BULK_STATUS_ERROR', message: 'Failed to update invoice statuses' },
+    }, 500);
+  }
+});
+
+// Advanced search schema
+const searchQuerySchema = z.object({
+  query: z.string().optional(),
+  dateFrom: z.string().optional(),
+  dateTo: z.string().optional(),
+  amountMin: z.coerce.number().optional(),
+  amountMax: z.coerce.number().optional(),
+  suppliers: z.string().optional(), // comma-separated supplier IDs
+  statuses: z.string().optional(), // comma-separated statuses
+  page: z.coerce.number().int().positive().default(1),
+  pageSize: z.coerce.number().int().positive().max(100).default(20),
+  sortBy: z.enum(['created_at', 'invoice_date', 'total_amount', 'display_name']).default('created_at'),
+  sortOrder: z.enum(['asc', 'desc']).default('desc'),
+});
+
+// GET /api/invoices/search - Advanced search
+invoices.get('/search', zValidator('query', searchQuerySchema), async (c) => {
+  try {
+    const user = c.get('user');
+    const {
+      query,
+      dateFrom,
+      dateTo,
+      amountMin,
+      amountMax,
+      suppliers,
+      statuses,
+      page,
+      pageSize,
+      sortBy,
+      sortOrder,
+    } = c.req.valid('query');
+
+    const offset = (page - 1) * pageSize;
+
+    let dbQuery = db
+      .selectFrom('invoices')
+      .innerJoin('documents', 'documents.id', 'invoices.document_id')
+      .leftJoin('suppliers', 'suppliers.id', 'invoices.supplier_id')
+      .where('invoices.workspace_id', '=', user.workspaceId);
+
+    // Text search
+    if (query && query.trim()) {
+      const searchTerm = `%${query.trim().toLowerCase()}%`;
+      dbQuery = dbQuery.where((eb) =>
+        eb.or([
+          eb('invoices.display_name', 'ilike', searchTerm),
+          eb('invoices.summary', 'ilike', searchTerm),
+          eb('suppliers.name', 'ilike', searchTerm),
+        ])
+      );
+    }
+
+    // Date range
+    if (dateFrom) {
+      dbQuery = dbQuery.where('invoices.invoice_date', '>=', new Date(dateFrom));
+    }
+    if (dateTo) {
+      dbQuery = dbQuery.where('invoices.invoice_date', '<=', new Date(dateTo));
+    }
+
+    // Amount range - cast to any to avoid strict type issues with string/number comparison
+    if (amountMin !== undefined) {
+      dbQuery = dbQuery.where('invoices.total_amount', '>=', amountMin.toString() as any);
+    }
+    if (amountMax !== undefined) {
+      dbQuery = dbQuery.where('invoices.total_amount', '<=', amountMax.toString() as any);
+    }
+
+    // Supplier filter
+    if (suppliers) {
+      const supplierIds = suppliers.split(',').filter(Boolean);
+      if (supplierIds.length > 0) {
+        dbQuery = dbQuery.where('invoices.supplier_id', 'in', supplierIds);
+      }
+    }
+
+    // Status filter
+    if (statuses) {
+      const statusList = statuses.split(',').filter(Boolean);
+      if (statusList.length > 0) {
+        dbQuery = dbQuery.where('invoices.status', 'in', statusList);
+      }
+    }
+
+    // Get total count
+    const countQuery = dbQuery
+      .select(db.fn.count<number>('invoices.id').as('count'));
+
+    // Get results
+    const resultsQuery = dbQuery
+      .select([
+        'invoices.id',
+        'invoices.status',
+        'invoices.display_name',
+        'invoices.confidence',
+        'invoices.invoice_date',
+        'invoices.total_amount',
+        'invoices.currency',
+        'invoices.created_at',
+        'documents.filename',
+        'suppliers.name as supplier_name',
+      ])
+      .orderBy(`invoices.${sortBy}`, sortOrder)
+      .limit(pageSize)
+      .offset(offset);
+
+    const [countResult, items] = await Promise.all([
+      countQuery.executeTakeFirst(),
+      resultsQuery.execute(),
+    ]);
+
+    const total = Number(countResult?.count || 0);
+    const totalPages = Math.ceil(total / pageSize);
+
+    return c.json({
+      success: true,
+      data: {
+        items,
+        total,
+        page,
+        pageSize,
+        totalPages,
+        hasMore: offset + items.length < total,
+      },
+    });
+  } catch (error) {
+    console.error('Search error:', error);
+    return c.json({
+      success: false,
+      error: { code: 'SEARCH_ERROR', message: 'Failed to search invoices' },
+    }, 500);
+  }
+});
+
+// GET /api/invoices/:id/pdf - Get PDF for preview
+invoices.get('/:id/pdf', async (c) => {
+  try {
+    const user = c.get('user');
+    const id = c.req.param('id');
+
+    const invoice = await db
+      .selectFrom('invoices')
+      .innerJoin('documents', 'documents.id', 'invoices.document_id')
+      .where('invoices.id', '=', id)
+      .where('invoices.workspace_id', '=', user.workspaceId)
+      .select(['documents.storage_path', 'documents.filename'])
+      .executeTakeFirst();
+
+    if (!invoice) {
+      return c.json({
+        success: false,
+        error: { code: 'NOT_FOUND', message: 'Invoice not found' },
+      }, 404);
+    }
+
+    // Return the storage path - frontend can use this to request the file
+    return c.json({
+      success: true,
+      data: {
+        storagePath: invoice.storage_path,
+        filename: invoice.filename,
+      },
+    });
+  } catch (error) {
+    console.error('Get PDF error:', error);
+    return c.json({
+      success: false,
+      error: { code: 'PDF_ERROR', message: 'Failed to get PDF info' },
+    }, 500);
+  }
+});
+
 export default invoices;
